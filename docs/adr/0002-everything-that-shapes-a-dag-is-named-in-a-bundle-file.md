@@ -21,8 +21,8 @@ place it can come from, and airloom adds nothing the files do not declare.**
   callables (name → `module:attribute`).
 - A spec references sources and callables by alias only. Pipeline names derive from the alias, so they survive a
   module move.
-- A spec opts into one defaults set with `defaults: <name>`. A defaults set holds task defaults (retries, retry
-  delay, pool, failure callback) and tags.
+- A spec opts into one defaults set with `defaults: <name>`. A defaults set holds what DAGs share: Airflow
+  `default_args`, tags and, for dlt, `dlt_config`.
 - Per-environment values live in `envs/<environment>.yaml` and are referenced as `${env.<key>}`. The environment is
   the importer's `environment` kwarg.
 - Nothing is discovered: no entry points, module scanning or runtime heuristics. A new kind is added to the
