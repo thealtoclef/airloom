@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import string
+from collections.abc import Set as AbstractSet
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 IMPORT_PATH_PATTERN = r"^[A-Za-z_][\w.]*:[A-Za-z_][\w.]*$"
 IDENTIFIER_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
@@ -30,12 +31,56 @@ class ProjectFile(StrictModel):
     callables: dict[Identifier, ImportPath] = Field(default_factory=dict)
 
 
+def check_template_fields(
+    template: str, *, required: AbstractSet[str], optional: AbstractSet[str] = frozenset()
+) -> str:
+    fields = {name for _, name, _, _ in string.Formatter().parse(template) if name is not None}
+    if not required <= fields <= required | optional:
+        expected = " and ".join(f"{{{name}}}" for name in sorted(required))
+        extra = "".join(f", optionally {{{name}}}" for name in sorted(optional))
+        raise ValueError(f"Template must contain the fields {expected}{extra}, and no others")
+    return template
+
+
+TableAssetUri = Annotated[
+    str, AfterValidator(lambda value: check_template_fields(value, required={"dataset", "table"}))
+]
+ModelAssetUri = Annotated[
+    str,
+    AfterValidator(lambda value: check_template_fields(value, required={"dataset", "table"}, optional={"database"})),
+]
+
+
+# task arguments airloom derives from the spec, or that would detach a task from its DAG
+RESERVED_TASK_ARGS = frozenset({"task_id", "owner", "outlets", "inlets", "params", "dag", "task_group"})
+# arguments airloom sets on every Cosmos task: full_refresh from the DAG's param, emit_datasets off because outlets
+# come from the manifest, vars from dbt_vars
+RESERVED_OPERATOR_ARGS = RESERVED_TASK_ARGS | {"full_refresh", "emit_datasets", "vars"}
+
+
+def check_operator_args(value: dict[str, Any]) -> dict[str, Any]:
+    if reserved := sorted(set(value) & RESERVED_OPERATOR_ARGS):
+        raise ValueError(f"operator_args {reserved} are set by airloom")
+    return value
+
+
+OperatorArgs = Annotated[dict[str, Any], AfterValidator(check_operator_args)]
+
+
+class CosmosDefaults(StrictModel):
+    """Cosmos settings shared by `kind: dbt` DAGs, under Cosmos's names."""
+
+    execution_mode: str | None = None
+    operator_args: OperatorArgs = Field(default_factory=dict)
+
+
 class DefaultsSet(StrictModel):
     """A named set of task defaults that a spec opts into with `defaults: <name>`."""
 
     default_args: dict[str, Any] = Field(default_factory=dict)
     tags: list[str] = Field(default_factory=list)
     dlt_config: dict[DltConfigKey, DltConfigValue] = Field(default_factory=dict)
+    cosmos: CosmosDefaults | None = None
 
 
 class DestinationSpec(StrictModel):
@@ -43,15 +88,7 @@ class DestinationSpec(StrictModel):
 
     type: str = Field(min_length=1)
     config: dict[str, Any] = Field(default_factory=dict)
-    asset_uri: str = Field(min_length=1)
-
-    @field_validator("asset_uri")
-    @classmethod
-    def check_asset_uri(cls, value: str) -> str:
-        fields = {name for _, name, _, _ in string.Formatter().parse(value) if name is not None}
-        if fields != {"dataset", "table"}:
-            raise ValueError("asset_uri must contain exactly the fields {dataset} and {table}")
-        return value
+    asset_uri: TableAssetUri
 
 
 class StagingSpec(StrictModel):
@@ -130,6 +167,8 @@ class DagSpecBase(StrictModel):
     description: str | None = None
     tags: list[str] = Field(default_factory=list)
     schedule: ScheduleSpec | None = None
+    # arguments of Airflow's Param: default, description and JSON Schema keywords
+    params: dict[Identifier, dict[str, Any]] = Field(default_factory=dict)
 
 
 class DltSpec(DagSpecBase):
@@ -155,3 +194,12 @@ class DbtSpec(DagSpecBase):
     profile: str = Field(min_length=1)
     target: str = Field(min_length=1)
     dbt_executable: str = Field(min_length=1)
+    asset_uri: ModelAssetUri
+    execution_mode: str | None = None
+    operator_args: OperatorArgs = Field(default_factory=dict)
+    select: list[str] = Field(default_factory=list)
+    exclude: list[str] = Field(default_factory=list)
+    test_behavior: str | None = None
+    test_indirect_selection: str | None = None
+    dbt_vars: dict[str, Any] = Field(default_factory=dict)
+    on_warning_callback: Identifier | None = None

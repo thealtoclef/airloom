@@ -29,8 +29,10 @@ build-backend = "uv_build"
 
 [dependency-groups]
 test = [
+    "apache-airflow-providers-cncf-kubernetes>=12.0.0",
     "astronomer-cosmos>=1.16.0",
     "dlt[duckdb]>=1.33.0",
+    "duckdb-engine>=0.17.0",
     "pytest>=9.2.0",
 ]
 lint = ["ruff>=0.17.7,<0.18", "ty>=1.4.0,<1.5"]
@@ -39,9 +41,8 @@ lint = ["ruff>=0.17.7,<0.18", "ty>=1.4.0,<1.5"]
 default-groups = ["test", "lint"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
-markers = ["e2e: slow tests against a real Airflow metadata DB (opt in with -m e2e)"]
-addopts = "-m 'not e2e'"
+# the integration tier runs real Airflow, dlt and dbt; run it with `uv run pytest tests/integration`
+testpaths = ["tests/unit"]
 
 [tool.ruff]
 line-length = 120
@@ -55,3 +56,11 @@ extra-paths = ["tests/fixtures/sources"]
 
 [tool.ty.src]
 include = ["src", "tests"]
+
+# tests read operator-specific attributes off a DagBag's tasks, which Airflow types as the base operator union
+[[tool.ty.overrides]]
+include = ["tests/**"]
+
+[tool.ty.overrides.rules]
+missing-union-attribute = "ignore"
+missing-attribute = "ignore"

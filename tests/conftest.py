@@ -11,6 +11,7 @@ from pathlib import Path
 FIXTURES = Path(__file__).parent / "fixtures"
 BUNDLE = FIXTURES / "bundle"
 SOURCES = FIXTURES / "sources"
+PROBES = Path(__file__).parent / "probes"
 
 IMPORTER_CONFIGS = [
     {

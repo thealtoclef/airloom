@@ -8,12 +8,13 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.conftest import AIRFLOW_ENV, BUNDLE, SOURCES
+from tests.conftest import AIRFLOW_ENV, BUNDLE, PROBES, SOURCES
 
-PROBE = Path(__file__).parent / "probes" / "build_probe.py"
+PROBE = PROBES / "build_probe.py"
 
 
 def run_probe(*, bundle: Path, airflow_home: Path, hash_seed: str) -> dict:
@@ -45,7 +46,7 @@ def probes(tmp_path_factory):
     return results
 
 
-def test_builds_succeed_with_cleared_environment(probes):
+def test_builds_succeed_with_cleared_environment(probes: list[dict[str, Any]]) -> None:
     for probe in probes:
         assert probe["import_errors"] == {}
         assert sorted(probe["dags"]) == [
@@ -56,7 +57,7 @@ def test_builds_succeed_with_cleared_environment(probes):
         ]
 
 
-def test_builds_have_no_side_effects(probes):
+def test_builds_have_no_side_effects(probes: list[dict[str, Any]]) -> None:
     for probe in probes:
         assert probe["events"] == []
 
@@ -65,13 +66,13 @@ def test_builds_have_no_side_effects(probes):
 KNOWN_ENV_READS = {"PATH"}
 
 
-def test_warm_build_reads_only_airflow_config_from_env(probes):
+def test_warm_build_reads_only_airflow_config_from_env(probes: list[dict[str, Any]]) -> None:
     for probe in probes:
         warm = [key.split(":", 1)[1] for key in probe["env_reads"] if key.startswith("warm:")]
         assert {key for key in warm if not key.startswith("AIRFLOW__")} <= KNOWN_ENV_READS
 
 
-def test_same_files_give_identical_serialized_dags(probes):
+def test_same_files_give_identical_serialized_dags(probes: list[dict[str, Any]]) -> None:
     first, second = probes
     for dag_id in first["dags"]:
         assert first["dags"][dag_id]["hash"] == second["dags"][dag_id]["hash"], dag_id

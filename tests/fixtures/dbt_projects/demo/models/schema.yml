@@ -1,0 +1,6 @@
+version: 2
+models:
+  - name: user_orders
+    columns:
+      - name: user_id
+        data_tests: [not_null, unique]

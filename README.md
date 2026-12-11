@@ -18,7 +18,7 @@ import error on that file, and the Code tab shows the YAML you wrote.
 | Kind  | Builds |
 |-------|--------|
 | `dlt` | one `DltResourceOperator` task per table, each with its own dlt pipeline, schema and asset |
-| `dbt` | a Cosmos `DbtTaskGroup` from a manifest pinned in the bundle |
+| `dbt` | a Cosmos `DbtTaskGroup` from a manifest pinned in the bundle, each model, seed and snapshot an asset |
 
 ## Quickstart
 
@@ -58,10 +58,12 @@ dbt/profiles.yml
 environments: [production]
 defaults:
   ingest: defaults/ingest.yaml
+  transform: defaults/transform.yaml
 sources:
   shop: my_sources.shop:shop_source
 callables:
   alert_on_failure: my_alerts:on_failure
+  alert_on_dbt_warning: my_alerts:on_dbt_warning
 ```
 
 ```yaml
@@ -76,6 +78,17 @@ default_args:                # Airflow's BaseOperator arguments; durations in se
 tags: [ingest]
 dlt_config:                  # dlt's own config keys, applied to each run
   runtime.request_timeout: 120
+```
+
+```yaml
+# defaults/transform.yaml
+default_args: {queue: dbt, retries: 1}
+cosmos:                      # Cosmos's own execution mode and operator_args
+  execution_mode: kubernetes
+  operator_args:
+    image: registry.example.com/dbt:1.4.0
+    namespace: dbt
+    pod_template_file: /opt/airflow/pod_templates/dbt.yaml
 ```
 
 ```yaml
@@ -120,6 +133,7 @@ tables:
 kind: dbt
 dag_id: dbt__shop
 owner: analytics
+defaults: transform
 project_name: shop
 manifest: dbt/manifests/shop.json
 project_dir: /opt/dbt/shop
@@ -127,6 +141,13 @@ profiles_yml: dbt/profiles.yml
 profile: shop
 target: production
 dbt_executable: dbt
+asset_uri: ${env.warehouse.asset_uri} # one asset per model, from the manifest's schema and alias
+select: [path:models/marts]
+test_behavior: after_each
+dbt_vars: {lookback_days: "{{ params.lookback_days }}"}
+on_warning_callback: alert_on_dbt_warning
+params:                        # Airflow Params: default, description, JSON Schema
+  lookback_days: {default: 2, type: integer, minimum: 0}
 schedule:
   assets:
     - bigquery://my-project/shop/users
@@ -153,7 +174,7 @@ tasks:
 ```
 
 Every dlt DAG has a `refresh` param (`drop_sources`, `drop_resources`, `drop_data`) to reset its pipelines for one
-run.
+run, and every dbt DAG a `full_refresh` param that passes `--full-refresh` to dbt.
 
 ## CLI
 
@@ -171,12 +192,12 @@ diff of Airflow's serialized DAG. Neither needs secrets.
 ## Development
 
 ```bash
-uv sync --all-extras      # set up the environment
-uv run pytest             # unit tests
-uv run pytest -m e2e      # end-to-end tests on a real Airflow metadata DB
-uv run ruff check --fix   # lint
-uv run ruff format        # format
-uv run ty check           # type check
+uv sync --all-extras            # set up the environment
+uv run pytest                   # unit tests
+uv run pytest tests/integration # real Airflow, dlt and dbt runs (builds a dbt virtualenv once)
+uv run ruff check --fix         # lint
+uv run ruff format              # format
+uv run ty check                 # type check
 ```
 
 Design decisions are recorded in `docs/adr/`.

@@ -1,7 +1,9 @@
 environments: [dev]
 defaults:
   ingest: defaults/ingest.yaml
+  transform: defaults/transform.yaml
 sources:
   demo: airloom_demo.sources:demo_source
 callables:
   alert_on_failure: airloom_demo.alerts:on_failure
+  alert_on_dbt_warning: airloom_demo.alerts:on_dbt_warning

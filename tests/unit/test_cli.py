@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from pathlib import Path
 
 from typer.testing import CliRunner
 
 from airloom.cli import app
+from tests._helpers import copy_bundle
 from tests.conftest import BUNDLE
 
 runner = CliRunner()
@@ -18,15 +20,14 @@ def validate(bundle):
     return runner.invoke(app, ["validate", str(bundle), "--project-file", "airloom.yaml", "--environment", "dev"])
 
 
-def test_validate_passes_a_valid_bundle():
+def test_validate_passes_a_valid_bundle() -> None:
     result = validate(BUNDLE)
     assert result.exit_code == 0, result.output
     assert result.stdout.endswith("2 DAGs, 0 import errors\n")
 
 
-def test_validate_reports_positioned_errors_and_fails(tmp_path):
-    bundle = tmp_path / "bundle"
-    shutil.copytree(BUNDLE, bundle)
+def test_validate_reports_positioned_errors_and_fails(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
     spec = bundle / "dags/demo/dlt__demo.airloom.yaml"
     spec.write_text(spec.read_text().replace("bootstrap: users", "bootstrap: nope"))
 
@@ -37,13 +38,13 @@ def test_validate_reports_positioned_errors_and_fails(tmp_path):
     assert result.stdout.endswith("1 DAGs, 1 import errors\n")
 
 
-def test_validate_needs_both_importer_kwargs():
+def test_validate_needs_both_importer_kwargs() -> None:
     result = runner.invoke(app, ["validate", str(BUNDLE), "--environment", "dev"])
     assert result.exit_code == 2
     assert "--project-file" in result.output
 
 
-def test_schema_writes_one_schema_per_file_type(tmp_path):
+def test_schema_writes_one_schema_per_file_type(tmp_path: Path) -> None:
     result = runner.invoke(app, ["schema", str(tmp_path)])
     assert result.exit_code == 0, result.output
 
@@ -76,7 +77,7 @@ def plan(bundle):
     return runner.invoke(app, arguments)
 
 
-def test_plan_shows_what_a_shared_file_changes(tmp_path):
+def test_plan_shows_what_a_shared_file_changes(tmp_path: Path) -> None:
     bundle = committed_bundle(tmp_path)
     defaults = bundle / "defaults/ingest.yaml"
     defaults.write_text(defaults.read_text().replace("retries: 2", "retries: 5"))
@@ -90,7 +91,7 @@ def test_plan_shows_what_a_shared_file_changes(tmp_path):
     assert result.stdout.count('+      "retries": 5,') + result.stdout.count('+        "retries": 5,') == 4
 
 
-def test_plan_lists_added_and_removed_dags(tmp_path):
+def test_plan_lists_added_and_removed_dags(tmp_path: Path) -> None:
     bundle = committed_bundle(tmp_path)
     spec = bundle / "dags/demo/dlt__demo.airloom.yaml"
     spec.rename(spec.with_name("dlt__shop.airloom.yaml"))
@@ -103,7 +104,7 @@ def test_plan_lists_added_and_removed_dags(tmp_path):
     assert "- Added: `dlt__shop`\n- Removed: `dlt__demo`\n- Unchanged: 1" in result.stdout
 
 
-def test_plan_fails_on_import_errors_in_the_working_tree(tmp_path):
+def test_plan_fails_on_import_errors_in_the_working_tree(tmp_path: Path) -> None:
     bundle = committed_bundle(tmp_path)
     spec = bundle / "dags/demo/dlt__demo.airloom.yaml"
     spec.write_text(spec.read_text().replace("bootstrap: users", "bootstrap: nope"))

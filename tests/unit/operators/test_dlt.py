@@ -30,7 +30,7 @@ def build_operator(**overrides: Any) -> DltResourceOperator:
     return DltResourceOperator(**arguments)
 
 
-def test_bigquery_destination_and_filesystem_staging():
+def test_bigquery_destination_and_filesystem_staging() -> None:
     operator = build_operator(staging={"type": "filesystem", "config": {"bucket_url": "gs://lake/dlt"}})
 
     destination = operator.build_destination()
@@ -44,11 +44,11 @@ def test_bigquery_destination_and_filesystem_staging():
     assert [o.uri for o in operator.outlets] == ["bigquery://analytics/shop/orders"]
 
 
-def test_no_staging_unless_declared():
+def test_no_staging_unless_declared() -> None:
     assert build_operator().build_staging() is None
 
 
-def test_any_dlt_destination_by_name_with_its_declared_uri():
+def test_any_dlt_destination_by_name_with_its_declared_uri() -> None:
     operator = build_operator(
         destination={
             "type": "postgres",
@@ -68,7 +68,10 @@ def test_any_dlt_destination_by_name_with_its_declared_uri():
     ("overrides", "message"),
     [
         ({"destination": {"type": "bigquery", "config": {}}}, "asset_uri"),
-        ({"destination": {**BIGQUERY, "asset_uri": "bigquery://analytics/{table}"}}, "exactly the fields"),
+        (
+            {"destination": {**BIGQUERY, "asset_uri": "bigquery://analytics/{table}"}},
+            "Template must contain the fields {dataset} and {table}",
+        ),
         ({"destination": {**BIGQUERY, "project_id": "x"}}, "Extra inputs are not permitted"),
         ({"staging": {"config": {}}}, "type"),
         ({"source_secrets": {"token": {"env": "A", "connection": "b"}}}, "Extra inputs are not permitted"),
@@ -82,23 +85,23 @@ def test_any_dlt_destination_by_name_with_its_declared_uri():
         ({"adapters": {"nope": {}}}, "dlt has no adapters ['nope']"),
     ],
 )
-def test_invalid_arguments_fail_on_construction(overrides, message):
+def test_invalid_arguments_fail_on_construction(overrides, message) -> None:
     with pytest.raises(ValueError, match=re.escape(message)):
         build_operator(**overrides)
 
 
-def test_env_secret_is_read_at_execution(monkeypatch):
+def test_env_secret_is_read_at_execution(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SHOP_TOKEN", "s3cret")
     assert resolve_secret({"env": "SHOP_TOKEN"}) == "s3cret"
 
 
-def test_missing_env_secret_fails_naming_it(monkeypatch):
+def test_missing_env_secret_fails_naming_it(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SHOP_TOKEN", raising=False)
     with pytest.raises(ValueError, match="Environment variable 'SHOP_TOKEN' is not set"):
         resolve_secret({"env": "SHOP_TOKEN"})
 
 
-def test_connection_secret_reads_one_field(monkeypatch):
+def test_connection_secret_reads_one_field(monkeypatch: pytest.MonkeyPatch) -> None:
     from airflow.sdk import Connection
 
     monkeypatch.setattr(Connection, "get", lambda conn_id: SimpleNamespace(password=f"{conn_id}-pw", login=None))
@@ -108,7 +111,7 @@ def test_connection_secret_reads_one_field(monkeypatch):
         resolve_secret({"connection": "shop_api", "field": "login"})
 
 
-def test_source_gets_its_settings_and_the_tables_hints(monkeypatch):
+def test_source_gets_its_settings_and_the_tables_hints(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AIRLOOM_DEMO_TOKEN", "token")
     operator = build_operator(
         source_secrets={"api_token": {"env": "AIRLOOM_DEMO_TOKEN"}},

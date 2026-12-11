@@ -1,6 +1,7 @@
 kind: dbt
 dag_id: dbt__demo
-owner: data-platform
+owner: analytics
+defaults: transform
 project_name: demo
 manifest: dbt/manifests/demo.json
 project_dir: /opt/dbt/demo
@@ -8,6 +9,13 @@ profiles_yml: dbt/profiles.yml
 profile: demo
 target: dev
 dbt_executable: dbt
+asset_uri: ${env.warehouse.asset_uri}
+test_behavior: after_each
+dbt_vars:
+  lookback_days: "{{ params.lookback_days }}"
+on_warning_callback: alert_on_dbt_warning
+params:
+  lookback_days: {default: 2, type: integer, minimum: 0, description: Days of history to rebuild}
 schedule:
   assets:
     - duckdb://warehouse/demo/users

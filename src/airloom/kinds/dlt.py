@@ -6,11 +6,10 @@ from pathlib import Path
 from typing import Any
 
 from airflow.sdk import DAG, Param
-from airflow.sdk.definitions.param import ParamsDict
 from pydantic import BaseModel
 
 from airloom.errors import AirloomError
-from airloom.kinds.common import build_default_args, build_schedule, build_tags
+from airloom.kinds.common import create_dag, load_spec_defaults, merge_disjoint
 from airloom.operators import DltResourceOperator
 from airloom.operators.dlt import REFRESH_MODES
 from airloom.project import Project, import_attribute
@@ -26,17 +25,10 @@ def dump_settings(settings: BaseModel | None) -> dict[str, Any] | None:
 
 
 def build_dlt_config(*, spec: DltSpec, project: Project, path: Path) -> dict[str, Any]:
-    config: dict[str, Any] = dict(spec.dlt_config)
-    if spec.defaults is not None:
-        defaults = project.load_defaults(spec.defaults, referenced_from=path).dlt_config
-        if both := sorted(set(defaults) & set(config)):
-            raise AirloomError(
-                path=path,
-                message=f"dlt_config keys {both} are set in both the spec and defaults set {spec.defaults!r}",
-                key=("dlt_config", both[0]),
-            )
-        config |= defaults
-    return config
+    defaults = load_spec_defaults(spec=spec, kind="dlt", uses=frozenset({"dlt_config"}), project=project, path=path)
+    return merge_disjoint(
+        spec=spec, field="dlt_config", spec_values=spec.dlt_config, defaults_values=defaults.dlt_config, path=path
+    )
 
 
 def build_dlt_dag(*, spec: DltSpec, project: Project, path: Path) -> DAG:
@@ -51,25 +43,15 @@ def build_dlt_dag(*, spec: DltSpec, project: Project, path: Path) -> DAG:
         raise AirloomError(path=path, message=f"Cannot import source {source_path!r}: {exc}", key=("source",)) from exc
     dlt_config = build_dlt_config(spec=spec, project=project, path=path)
 
-    with DAG(
-        dag_id=spec.dag_id,
-        schedule=build_schedule(spec=spec, path=path),
-        description=spec.description,
-        tags=build_tags(spec=spec, project=project, path=path),
-        default_args=build_default_args(spec=spec, project=project, path=path),
-        params=ParamsDict(
-            {
-                "refresh": Param(
-                    None,
-                    type=["null", "string"],
-                    enum=[None, *REFRESH_MODES],
-                    description="Reset the pipelines before this run: dlt's refresh mode, passed to pipeline.run",
-                )
-            }
-        ),
-        # so that a null refresh reaches dlt as None, not as the string "None"
-        render_template_as_native_obj=True,
-    ) as dag:
+    own_params = {
+        "refresh": Param(
+            None,
+            type=["null", "string"],
+            enum=[None, *REFRESH_MODES],
+            description="Reset the pipelines before this run: dlt's refresh mode, passed to pipeline.run",
+        )
+    }
+    with create_dag(spec=spec, own_params=own_params, project=project, path=path) as dag:
         tasks = {
             table: DltResourceOperator(
                 task_id=table,

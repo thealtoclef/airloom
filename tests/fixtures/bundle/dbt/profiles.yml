@@ -4,3 +4,4 @@ demo:
     dev:
       type: duckdb
       path: "{{ env_var('AIRLOOM_DEMO_DUCKDB') }}"
+      schema: marts

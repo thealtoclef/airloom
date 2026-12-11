@@ -5,19 +5,20 @@
 
 ## Commands You Can Use
 - **Setup**: `uv sync --all-extras`
-- **Run Tests**: `uv run pytest` (fast); `uv run pytest -m e2e` (real Airflow metadata DB, about a minute)
+- **Run Tests**: `uv run pytest` (unit, fast); `uv run pytest tests/integration` (real Airflow metadata DB, dlt and dbt runs, a few minutes); `make` wraps both
 - **Lint Code**: `uv run ruff check --fix`
 - **Format Code**: `uv run ruff format`
 - **Type Check**: `uv run ty check`
 
 ## Design Rules
 - **Explicit, no fallbacks**: Every source, callable, defaults set and environment is referenced by name or import path in a file. No auto-discovery, no implicit defaults that change behaviour, no "try A, else B".
-- **Pure builds**: Building a DAG reads only bundle files and imports referenced code. No network, Variables, Connections, DB, env vars, clock, randomness, file writes or subprocesses. All I/O happens in `execute()`. `tests/test_purity.py` enforces this.
+- **Pure builds**: Building a DAG reads only bundle files and imports referenced code. No network, Variables, Connections, DB, env vars, clock, randomness, file writes or subprocesses. All I/O happens in `execute()`. `tests/unit/test_purity.py` enforces this.
 - **Deterministic**: The same files give the same serialized DAG.
 - **Fail loudly**: Invalid input raises `AirloomError(path=..., message=...)` naming the file at fault. The importer turns it into an import error on that file; it never raises.
 - **Airflow 3 only**: Import from `airflow.sdk`. Never `airflow.decorators`, `airflow.datasets` or Airflow 2 paths.
 
 ## Coding Standards & Patterns
+- **Tests**: Typed (`-> None`, typed fixtures), one module docstring stating what is tested, shared helpers in `tests/_helpers.py`. Edit fixture copies with `rewrite()`, which fails if the text is absent.
 - **Typing**: Strict type hints required. Use `from __future__ import annotations` everywhere.
 - **Pydantic**: Spec models are strict (`extra="forbid"`, frozen). Unknown keys are errors.
 - **Datetimes**: stdlib `datetime` with an explicit timezone. No pendulum.
@@ -38,7 +39,10 @@
 ## Project Structure
 - `src/airloom/`: importer, project loading, spec models, kinds, operators, error positions
 - `docs/adr/`: Architecture Decision Records
-- `tests/`: unit tests; `tests/probes/` subprocess probes for purity and import time; `tests/fixtures/bundle/` a sample DAG repo
+- `tests/unit/`: isolated tests, mirroring `src/airloom/` (`kinds/`, `operators/`); no network
+- `tests/integration/`: runs on a real Airflow metadata DB through `airflow dags test`; dbt runs from its own virtualenv
+- `tests/probes/`: subprocess probes for purity and import time
+- `tests/fixtures/`: `bundle/` a sample DAG repo, `dbt_projects/` the dbt project its manifest is parsed from, `sources/` importable sources and callables
 
 ## Boundaries & Safety
 - ✅ **Always do**: Lint, format, type check and test before finishing a task.

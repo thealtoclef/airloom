@@ -1,0 +1,8 @@
+default_args:
+  retries: 1
+  queue: transform
+tags: [transform]
+cosmos:
+  execution_mode: local
+  operator_args:
+    install_deps: false

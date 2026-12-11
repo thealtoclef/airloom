@@ -1,0 +1,7 @@
+name: demo
+version: "1.0.0"
+profile: demo
+model-paths: [models]
+models:
+  demo:
+    +materialized: table

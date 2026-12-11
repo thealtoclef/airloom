@@ -1,0 +1,123 @@
+"""What every kind shares: schedules, defaults sets, default_args and params."""
+
+from __future__ import annotations
+
+import re
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from airflow.dag_processing.dagbag import DagBag
+
+from tests._helpers import copy_bundle, load_dagbag, rewrite
+
+
+def test_dlt_schedule_is_a_cron_trigger_in_its_timezone(dagbag: DagBag) -> None:
+    from airflow.sdk import CronTriggerTimetable
+
+    timetable = dagbag.dags["dlt__demo"].timetable
+    assert isinstance(timetable, CronTriggerTimetable)
+    assert (timetable.expression, str(timetable.timezone)) == ("0 2 * * *", "Asia/Ho_Chi_Minh")
+
+
+def test_cron_and_assets_together_run_on_either(tmp_path: Path) -> None:
+    from airflow.sdk import AssetOrTimeSchedule
+
+    bundle = copy_bundle(tmp_path)
+    spec = bundle / "dags/demo/dbt__demo.airloom.yaml"
+    spec.write_text(spec.read_text().replace("schedule:\n", 'schedule:\n  cron: "0 3 * * *"\n  timezone: UTC\n'))
+
+    timetable = load_dagbag(bundle).dags["dbt__demo"].timetable
+    assert isinstance(timetable, AssetOrTimeSchedule)
+    assert sorted(a.uri for a in timetable.asset_condition.objects) == [
+        "duckdb://warehouse/demo/orders",
+        "duckdb://warehouse/demo/users",
+    ]
+
+
+def test_defaults_set_is_applied_explicitly(dagbag: DagBag) -> None:
+    from airloom_demo.alerts import on_failure
+
+    task = dagbag.dags["dlt__demo"].get_task("users")
+    assert (task.retries, task.retry_delay, task.queue) == (2, timedelta(seconds=300), "ingest")
+    assert task.owner == "data-platform"
+    assert task.on_failure_callback == [on_failure]
+    assert dagbag.dags["dlt__demo"].tags == {"ingest"}
+
+
+@pytest.mark.parametrize(
+    ("default_args", "expected"),
+    [
+        ("  colour: blue\n", "default_args 'colour' is not an argument of Airflow's BaseOperator"),
+        ("  task_id: x\n", "default_args 'task_id' is set by airloom"),
+        ("  execution_timeout: an hour\n", "default_args 'execution_timeout' is a duration in seconds"),
+        ("  on_success_callback: nope\n", "Callable 'nope' is not declared in the project file"),
+    ],
+)
+def test_invalid_default_args_are_errors_naming_the_defaults_set(tmp_path: Path, default_args, expected) -> None:
+    bundle = copy_bundle(tmp_path)
+    defaults = bundle / "defaults/ingest.yaml"
+    defaults.write_text(defaults.read_text().replace("default_args:\n", "default_args:\n" + default_args))
+
+    error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
+    assert re.search(rf"defaults/ingest\.yaml:2:\d+: {re.escape(expected)}", error)
+
+
+def test_a_spec_declares_params_next_to_the_kinds_own(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="source: demo\n",
+        new="source: demo\nparams:\n  since: {type: [string, 'null'], default: null, format: date}\n",
+    )
+
+    dag = load_dagbag(bundle).dags["dlt__demo"]
+
+    assert dag.params.dump() == {"refresh": None, "since": None}
+    assert dag.params.get_param("since").schema == {"type": ["string", "null"], "format": "date"}
+
+
+def test_a_param_without_default_is_required_at_trigger_time(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    spec = bundle / "dags/demo/dlt__demo.airloom.yaml"
+    rewrite(spec, old='schedule:\n  cron: "0 2 * * *"\n  timezone: Asia/Ho_Chi_Minh\n', new="")
+    rewrite(spec, old="source: demo\n", new="source: demo\nparams:\n  cutoff: {type: string, description: Last day}\n")
+
+    param = load_dagbag(bundle).dags["dlt__demo"].params.get_param("cutoff")
+
+    assert not param.has_value
+    assert param.description == "Last day"
+
+
+def test_a_kinds_own_param_cannot_be_redeclared(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="source: demo\n",
+        new="source: demo\nparams:\n  refresh: {default: drop_data}\n",
+    )
+
+    error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
+    assert "Param 'refresh' is set by airloom" in error
+
+
+def test_a_defaults_set_section_the_kind_does_not_use_is_an_error(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "defaults/ingest.yaml", old="tags: [ingest]\n", new="tags: [ingest]\ncosmos: {execution_mode: local}\n"
+    )
+
+    error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
+    assert "Defaults set 'ingest' has cosmos, which kind: dlt does not use" in error
+
+
+def test_a_scheduled_dag_cannot_require_a_param(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="source: demo\n",
+        new="source: demo\nparams:\n  cutoff: {type: string}\n",
+    )
+
+    error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
+    assert "Param 'cutoff' has no default, which only an unscheduled DAG allows" in error

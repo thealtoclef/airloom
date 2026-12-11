@@ -3,20 +3,79 @@
 from __future__ import annotations
 
 import inspect
+from collections.abc import Mapping
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from airflow.sdk import Asset, AssetOrTimeSchedule, BaseOperator, CronTriggerTimetable
+from airflow.sdk import DAG, Asset, AssetOrTimeSchedule, BaseOperator, CronTriggerTimetable, Param
+from airflow.sdk.definitions._internal.types import NOTSET
+from airflow.sdk.definitions.param import ParamsDict
+from airflow.sdk.exceptions import ParamValidationError
 from croniter import croniter
 
 from airloom.errors import AirloomError
 from airloom.project import Project
-from airloom.spec import DagSpecBase
+from airloom.spec import RESERVED_TASK_ARGS, DagSpecBase, DefaultsSet
 
-# arguments airloom derives from the spec, or that would detach a task from its DAG
-RESERVED_TASK_ARGS = frozenset({"task_id", "owner", "outlets", "inlets", "params", "dag", "task_group"})
+# defaults set sections that configure one engine, each used only by the kinds that run it
+ENGINE_SECTIONS = ("dlt_config", "cosmos")
+
+
+def load_spec_defaults(
+    *, spec: DagSpecBase, kind: str, uses: frozenset[str], project: Project, path: Path
+) -> DefaultsSet:
+    """The spec's defaults set, or an empty one; a section the kind does not use is an error."""
+    if spec.defaults is None:
+        return DefaultsSet()
+    defaults = project.load_defaults(spec.defaults, referenced_from=path)
+    for section in ENGINE_SECTIONS:
+        if section not in uses and getattr(defaults, section):
+            raise AirloomError(
+                path=path,
+                message=f"Defaults set {spec.defaults!r} has {section}, which kind: {kind} does not use",
+                key=("defaults",),
+            )
+    return defaults
+
+
+def merge_disjoint(
+    *, spec: DagSpecBase, field: str, spec_values: Mapping[str, Any], defaults_values: Mapping[str, Any], path: Path
+) -> dict[str, Any]:
+    """Combine a map from the spec with the same map from its defaults set; a key in both is an error."""
+    if both := sorted(set(spec_values) & set(defaults_values)):
+        raise AirloomError(
+            path=path,
+            message=f"{field} keys {both} are set in both the spec and defaults set {spec.defaults!r}",
+            key=(field, both[0]),
+        )
+    return {**defaults_values, **spec_values}
+
+
+def build_params(*, spec: DagSpecBase, own: Mapping[str, Param], path: Path) -> ParamsDict:
+    params = dict(own)
+    for name, arguments in spec.params.items():
+        if name in own:
+            raise AirloomError(path=path, message=f"Param {name!r} is set by airloom", key=("params", name))
+        schema = dict(arguments)
+        default = schema.pop("default", NOTSET)
+        param = Param(default, description=schema.pop("description", None), schema=schema)
+        if default is NOTSET and spec.schedule is not None:
+            raise AirloomError(
+                path=path,
+                message=f"Param {name!r} has no default, which only an unscheduled DAG allows",
+                key=("params", name),
+            )
+        if default is not NOTSET:
+            try:
+                param.resolve()
+            except ParamValidationError as exc:
+                raise AirloomError(
+                    path=path, message=f"Param {name!r} has an invalid default: {exc}", key=("params", name)
+                ) from exc
+        params[name] = param
+    return ParamsDict(params)
 
 
 def build_default_args(*, spec: DagSpecBase, project: Project, path: Path) -> dict[str, Any]:
@@ -85,3 +144,17 @@ def build_schedule(*, spec: DagSpecBase, path: Path) -> Any:
     if not assets:
         return timetable
     return AssetOrTimeSchedule(timetable=timetable, assets=assets)
+
+
+def create_dag(*, spec: DagSpecBase, own_params: Mapping[str, Param], project: Project, path: Path) -> DAG:
+    """The DAG of a spec, with what every kind shares: schedule, tags, defaults and params."""
+    return DAG(
+        dag_id=spec.dag_id,
+        schedule=build_schedule(spec=spec, path=path),
+        description=spec.description,
+        tags=build_tags(spec=spec, project=project, path=path),
+        default_args=build_default_args(spec=spec, project=project, path=path),
+        params=build_params(spec=spec, own=own_params, path=path),
+        # params and other templated values keep their JSON type, so a null reaches the operator as None
+        render_template_as_native_obj=True,
+    )
