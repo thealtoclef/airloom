@@ -1,0 +1,73 @@
+# Reverse ETL loads dbt models with dlt, reading through the warehouse's dlt destination
+
+Reverse ETL copies tables dbt built to the systems that act on them: an application database, a search index, a
+SaaS API, files. It is a load like any other, with a dbt model as its source, so it should keep what `kind: dlt`
+gives a load: one task per table, its own pipeline and incremental state, any dlt destination with its hints and
+adapters, a `refresh` param, and an asset per table. It should also wait on the models it reads.
+
+dlt offers three ways to read a table back:
+
+- `sql_table` from `dlt.sources.sql_database` reads through SQLAlchemy. It needs a SQLAlchemy URL and dialect for
+  the warehouse, a second set of credentials next to the dlt destination's, and the dialect has to keep up with the
+  warehouse: with DuckDB 2.0 and duckdb-engine 0.17, table reflection fails.
+- `dlt.dataset(destination, dataset)` reads through the destination's own SQL client, but builds queries only over
+  tables in a dlt schema; a dbt model is not in one.
+- The destination's SQL client itself (`dataset.sql_client`) runs any query and returns Arrow batches
+  (`cursor.iter_arrow`), for every SQL destination dlt supports, with the credentials dlt already resolves.
+
+## Considered Options
+
+- **dlt's fork-only `dlt.helpers.dbt.reverse_etl`, configured in dbt `meta`.** Rejected: not in released dlt, and
+  it moves the DAG's shape out of the bundle into the dbt project.
+- **`sql_table`.** Rejected: a second credential per warehouse and a dialect dependency that lags the warehouse.
+- **A spec that names a reader source.** Rejected: every spec would map manifest fields onto that reader's argument
+  names.
+- **A built-in dlt source that reads a relation through the warehouse destination's SQL client.** Chosen.
+
+## Decision
+
+**A `kind: reverse_etl` spec names a pinned manifest, the warehouse destination it reads from, and the dbt models to
+load; each model is one `DltResourceOperator` task reading airloom's `relation_source`:**
+
+```yaml
+kind: reverse_etl
+dag_id: reverse_etl__crm
+owner: growth
+defaults: ingest
+manifest: dbt/manifests/shop.json
+warehouse: ${env.warehouse}
+destination: ${env.crm}
+dataset: crm
+schedule:
+  assets: [bigquery://my-project/marts/customers]
+models:
+  customers:
+    columns: [customer_id, email, lifetime_value, updated_at]
+    hints:
+      primary_key: [customer_id]
+      write_disposition: merge
+      incremental: {cursor_path: updated_at, lag: 172800}
+```
+
+- A model is found by name among the manifest's models, seeds and snapshots; an unknown, ambiguous or ephemeral
+  model is an error when the DAG is built.
+- `relation_source(warehouse, database, schema, table, columns, chunk_size)` builds the warehouse with
+  `Destination.from_reference`, selects `database.schema.alias` (all columns, or `columns`) in the warehouse's SQL
+  dialect with sqlglot, and yields Arrow batches of `chunk_size` rows (default 50 000). Its resource is named after
+  the alias, which is therefore the loaded table's name unless a `table_name` hint renames it.
+- An `incremental` hint is pushed down as a `WHERE` on the cursor with the same rules as `sql_table` (range ends,
+  `min`/`max`, missing cursor values, row order), and dlt then deduplicates and keeps the cursor in the pipeline's
+  state.
+- Each task's inlet is the model's asset, from the warehouse's `asset_uri` template; its outlet is the loaded table's
+  asset, from the destination's.
+- The pipeline is named `reverse_etl__<model>`, and its schema after it.
+- Everything else is `kind: dlt`'s: destinations, staging, `dlt_config`, `source_settings`, hints, adapters, the
+  `refresh` param, defaults sets.
+
+## Consequences
+
+- The warehouse is described once, in the environment file, and used to write (dlt), to name assets (dlt, dbt)
+  and to read (reverse ETL).
+- Any destination dlt has, including `@dlt.destination` sinks referenced as `destination` with a
+  `destination_callable`, is a reverse ETL target without airloom code.
+- The warehouse must be a dlt SQL destination, and workers need pyarrow (in the `airloom[dlt]` extra).

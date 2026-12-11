@@ -33,7 +33,8 @@ tables:
 ```
 
 - `hints`: `table_name`, `write_disposition`, `primary_key`, `merge_key`, `columns`, `schema_contract`, with dlt's
-  values, including dlt's dictionary forms (`{disposition: merge, strategy: scd2}`).
+  values, including dlt's dictionary forms (`{disposition: merge, strategy: scd2}`), and `incremental`, the
+  arguments of `dlt.sources.incremental` (`cursor_path`, `initial_value`, `lag`, `range_start`, ...).
 - `adapters`: a map from adapter name to its arguments. `<name>` is applied with
   `dlt.destinations.adapters.<name>_adapter(resource, **arguments)`; a name dlt does not have is an error when the
   DAG is built.
@@ -46,5 +47,5 @@ tables:
 
 - No hint needs Python next to a spec, every dlt adapter is available, and the names match dlt's documentation.
 - Adapter arguments are dlt's to validate, when the task runs.
-- Hints that take code (callables, custom incremental objects) are not expressible; a source that needs them is
+- Hints that take code (callables, a custom `last_value_func`) are not expressible; a source that needs them is
   changed in its own code.
