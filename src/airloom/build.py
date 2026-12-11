@@ -9,14 +9,15 @@ from airflow.sdk import DAG
 from pydantic import BaseModel, ValidationError
 
 from airloom.errors import AirloomError
-from airloom.kinds import build_dbt_dag, build_dlt_dag
+from airloom.kinds import build_dbt_dag, build_dlt_dag, build_reverse_etl_dag
 from airloom.project import Project, read_yaml
-from airloom.spec import DbtSpec, DltSpec
+from airloom.spec import DbtSpec, DltSpec, ReverseEtlSpec
 
 # explicit registry: a new kind is added here, never discovered
 KINDS: dict[str, tuple[type[BaseModel], Callable[..., DAG]]] = {
     "dlt": (DltSpec, build_dlt_dag),
     "dbt": (DbtSpec, build_dbt_dag),
+    "reverse_etl": (ReverseEtlSpec, build_reverse_etl_dag),
 }
 
 

@@ -32,6 +32,7 @@ class Deployment:
     root: Path
     bundle: Path
     warehouse: Path
+    apps: Path
     airflow: Callable[..., subprocess.CompletedProcess[str]]
 
     def query_metadata(self, sql: str) -> list[tuple]:
@@ -59,6 +60,7 @@ def deployment(tmp_path_factory: pytest.TempPathFactory, dbt_executable: Path) -
     bundle = copy_bundle(root)
     warehouse = root / "warehouse.duckdb"
     rewrite(bundle / "envs/dev.yaml", old="/tmp/airloom/warehouse.duckdb", new=str(warehouse))
+    rewrite(bundle / "envs/dev.yaml", old="/tmp/airloom/apps.duckdb", new=str(root / "apps.duckdb"))
     rewrite(bundle / "dags/demo/native_dlt.yaml", old="/tmp/airloom/warehouse.duckdb", new=str(warehouse))
     # a failure should fail fast rather than wait out the defaults set's retry delay
     rewrite(bundle / "defaults/ingest.yaml", old="retries: 2", new="retries: 0")
@@ -82,7 +84,7 @@ def deployment(tmp_path_factory: pytest.TempPathFactory, dbt_executable: Path) -
 
     assert airflow("db", "migrate").returncode == 0
     assert airflow("dags", "reserialize").returncode == 0
-    return Deployment(root=root, bundle=bundle, warehouse=warehouse, airflow=airflow)
+    return Deployment(root=root, bundle=bundle, warehouse=warehouse, apps=root / "apps.duckdb", airflow=airflow)
 
 
 @pytest.fixture(scope="session")
@@ -92,4 +94,12 @@ def loaded(deployment: Deployment) -> subprocess.CompletedProcess[str]:
     assert deployment.airflow("dags", "unpause", "consumer__demo_orders").returncode == 0
     result = deployment.airflow("dags", "test", "dlt__demo")
     assert result.returncode == 0, result.stdout[-3000:]
+    return result
+
+
+@pytest.fixture(scope="session")
+def transformed(deployment: Deployment, loaded: subprocess.CompletedProcess[str]) -> subprocess.CompletedProcess[str]:
+    """One run of the dbt DAG over the loaded tables, which the reverse ETL run reads from."""
+    result = deployment.airflow("dags", "test", "dbt__demo", timeout=600)
+    assert result.returncode == 0, (result.stdout + result.stderr)[-5000:]
     return result

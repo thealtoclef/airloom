@@ -11,11 +11,8 @@ from tests.integration.conftest import Deployment
 
 
 def test_models_build_on_loaded_tables_and_emit_their_assets(
-    deployment: Deployment, loaded: subprocess.CompletedProcess[str]
+    deployment: Deployment, transformed: subprocess.CompletedProcess[str]
 ) -> None:
-    result = deployment.airflow("dags", "test", "dbt__demo", timeout=600)
-    assert result.returncode == 0, (result.stdout + result.stderr)[-5000:]
-
     tasks = "select task_id, state from task_instance where dag_id = 'dbt__demo' order by 1"
     assert deployment.query_metadata(tasks) == [
         ("demo.int_orders_run", "success"),
@@ -38,7 +35,7 @@ def test_models_build_on_loaded_tables_and_emit_their_assets(
     assert rows == [(1, "ada", 1), (2, "bob", 0)]
 
 
-def test_full_refresh_param_reaches_dbt(deployment: Deployment, loaded: subprocess.CompletedProcess[str]) -> None:
+def test_full_refresh_param_reaches_dbt(deployment: Deployment, transformed: subprocess.CompletedProcess[str]) -> None:
     result = deployment.airflow("dags", "test", "dbt__demo", "--conf", json.dumps({"full_refresh": True}), timeout=600)
     assert result.returncode == 0, (result.stdout + result.stderr)[-5000:]
     assert "--full-refresh" in result.stdout + result.stderr

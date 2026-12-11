@@ -13,7 +13,13 @@ from tests.integration.conftest import Deployment
 
 def test_specs_are_serialized_without_import_errors(deployment: Deployment) -> None:
     listed = json.loads(deployment.airflow("dags", "list", "-o", "json").stdout)
-    assert {d["dag_id"] for d in listed} == {"consumer__demo_orders", "dbt__demo", "dlt__demo", "native__dlt_orders"}
+    assert {d["dag_id"] for d in listed} == {
+        "consumer__demo_orders",
+        "dbt__demo",
+        "dlt__demo",
+        "native__dlt_orders",
+        "reverse_etl__demo",
+    }
     assert deployment.query_metadata("select count(*) from import_error") == [(0,)]
 
 

@@ -54,6 +54,7 @@ def test_builds_succeed_with_cleared_environment(probes: list[dict[str, Any]]) -
             "dbt__demo",
             "dlt__demo",
             "native__dlt_orders",
+            "reverse_etl__demo",
         ]
 
 

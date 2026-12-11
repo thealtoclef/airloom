@@ -119,6 +119,21 @@ SchemaContractMode = Literal["evolve", "discard_value", "freeze", "discard_row"]
 SchemaContract = SchemaContractMode | dict[Literal["tables", "columns", "data_type"], SchemaContractMode]
 
 
+class IncrementalHint(StrictModel):
+    """Arguments of `dlt.sources.incremental`, with `last_value_func` named rather than passed as code."""
+
+    cursor_path: str = Field(min_length=1)
+    initial_value: Any = None
+    end_value: Any = None
+    last_value_func: Literal["max", "min"] = "max"
+    primary_key: str | list[str] | None = None
+    row_order: Literal["asc", "desc"] | None = None
+    on_cursor_value_missing: Literal["raise", "include", "exclude"] = "raise"
+    lag: float | None = Field(default=None, ge=0)
+    range_start: Literal["open", "closed"] = "closed"
+    range_end: Literal["open", "closed"] = "open"
+
+
 class TableHints(StrictModel):
     """Arguments of dlt's `resource.apply_hints`, under dlt's names."""
 
@@ -128,6 +143,7 @@ class TableHints(StrictModel):
     merge_key: str | list[str] | None = None
     columns: dict[str, dict[str, Any]] | None = None
     schema_contract: SchemaContract | None = None
+    incremental: IncrementalHint | None = None
 
 
 class SourceSettings(StrictModel):
@@ -171,18 +187,35 @@ class DagSpecBase(StrictModel):
     params: dict[Identifier, dict[str, Any]] = Field(default_factory=dict)
 
 
-class DltSpec(DagSpecBase):
-    kind: Literal["dlt"]
-    source: Identifier
-    source_kwargs: dict[str, Any] = Field(default_factory=dict)
-    source_secrets: dict[Identifier, SecretRef] = Field(default_factory=dict)
+class LoadSpecBase(DagSpecBase):
+    """What every kind that loads tables with dlt shares: where to, and how."""
+
     source_settings: SourceSettings | None = None
     destination: DestinationSpec
     staging: StagingSpec | None = None
     dataset: Identifier
+    dlt_config: dict[DltConfigKey, DltConfigValue] = Field(default_factory=dict)
+
+
+class DltSpec(LoadSpecBase):
+    kind: Literal["dlt"]
+    source: Identifier
+    source_kwargs: dict[str, Any] = Field(default_factory=dict)
+    source_secrets: dict[Identifier, SecretRef] = Field(default_factory=dict)
     tables: dict[Identifier, TableSpec] = Field(min_length=1)
     bootstrap: Identifier | None = None
-    dlt_config: dict[DltConfigKey, DltConfigValue] = Field(default_factory=dict)
+
+
+class ModelSpec(TableSpec):
+    columns: list[str] | None = Field(default=None, min_length=1)
+
+
+class ReverseEtlSpec(LoadSpecBase):
+    kind: Literal["reverse_etl"]
+    manifest: str = Field(min_length=1)
+    warehouse: DestinationSpec
+    models: dict[Identifier, ModelSpec] = Field(min_length=1)
+    chunk_size: int = Field(default=50_000, gt=0)
 
 
 class DbtSpec(DagSpecBase):

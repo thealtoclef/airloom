@@ -1,0 +1,22 @@
+kind: reverse_etl
+dag_id: reverse_etl__demo
+owner: growth
+defaults: ingest
+manifest: dbt/manifests/demo.json
+warehouse: ${env.warehouse}
+destination: ${env.apps}
+dataset: crm
+chunk_size: 1000
+schedule:
+  assets:
+    - duckdb://warehouse/marts/customer_orders
+models:
+  user_orders:
+    columns: [user_id, name, orders]
+    hints:
+      table_name: customers
+      primary_key: [user_id]
+      write_disposition: merge
+  stg_orders:
+    hints:
+      incremental: {cursor_path: order_id, row_order: asc}

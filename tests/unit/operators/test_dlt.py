@@ -83,9 +83,11 @@ def test_any_dlt_destination_by_name_with_its_declared_uri() -> None:
         ({"hints": {"primary_key": ["id"], "unknown": 1}}, "Extra inputs are not permitted"),
         ({"source_settings": {"max_table_nesting": -1}}, "greater than or equal to 0"),
         ({"adapters": {"nope": {}}}, "dlt has no adapters ['nope']"),
+        ({"hints": {"incremental": {"lag": 60}}}, "cursor_path"),
+        ({"hints": {"incremental": {"cursor_path": "id", "last_value_func": "median"}}}, "last_value_func"),
     ],
 )
-def test_invalid_arguments_fail_on_construction(overrides, message) -> None:
+def test_invalid_arguments_fail_on_construction(overrides: dict[str, Any], message: str) -> None:
     with pytest.raises(ValueError, match=re.escape(message)):
         build_operator(**overrides)
 
@@ -130,3 +132,14 @@ def test_source_gets_its_settings_and_the_tables_hints(monkeypatch: pytest.Monke
     assert table["x-bigquery-cluster-columns"] == ["user_id"]
     assert table["x-bigquery-table-description"] == "Orders"
     assert [o.uri for o in operator.outlets] == ["bigquery://analytics/shop/shop_orders"]
+
+
+def test_incremental_hint_becomes_dlts_incremental() -> None:
+    from dlt.extract.incremental import Incremental
+
+    from airloom.operators.dlt import build_incremental
+
+    incremental = build_incremental({"cursor_path": "updated_at", "last_value_func": "min", "lag": 3600})
+
+    assert isinstance(incremental, Incremental)
+    assert (incremental.cursor_path, incremental.last_value_func, incremental.lag) == ("updated_at", min, 3600)

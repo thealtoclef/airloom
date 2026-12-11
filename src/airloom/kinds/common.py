@@ -16,7 +16,7 @@ from airflow.sdk.exceptions import ParamValidationError
 from croniter import croniter
 
 from airloom.errors import AirloomError
-from airloom.project import Project
+from airloom.project import Project, resolve_inside
 from airloom.spec import RESERVED_TASK_ARGS, DagSpecBase, DefaultsSet
 
 # defaults set sections that configure one engine, each used only by the kinds that run it
@@ -38,6 +38,13 @@ def load_spec_defaults(
                 key=("defaults",),
             )
     return defaults
+
+
+def find_bundle_file(*, project: Project, relpath: str, field: str, label: str, path: Path) -> Path:
+    target = resolve_inside(root=project.root, relpath=relpath, referenced_from=path, key=(field,))
+    if not target.is_file():
+        raise AirloomError(path=path, message=f"{label} {relpath!r} does not exist in the bundle", key=(field,))
+    return target
 
 
 def merge_disjoint(

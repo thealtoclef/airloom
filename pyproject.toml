@@ -17,7 +17,7 @@ airloom = "airloom.cli:app"
 
 [project.optional-dependencies]
 dlt = [
-    "dlt>=1.33",
+    "dlt[parquet]>=1.33",
 ]
 dbt = [
     "astronomer-cosmos>=1.16.0",
@@ -31,7 +31,7 @@ build-backend = "uv_build"
 test = [
     "apache-airflow-providers-cncf-kubernetes>=12.0.0",
     "astronomer-cosmos>=1.16.0",
-    "dlt[duckdb]>=1.33.0",
+    "dlt[duckdb,parquet]>=1.33.0",
     "duckdb-engine>=0.17.0",
     "pytest>=9.2.0",
 ]

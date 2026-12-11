@@ -19,12 +19,16 @@ import error on that file, and the Code tab shows the YAML you wrote.
 |-------|--------|
 | `dlt` | one `DltResourceOperator` task per table, each with its own dlt pipeline, schema and asset |
 | `dbt` | a Cosmos `DbtTaskGroup` from a manifest pinned in the bundle, each model, seed and snapshot an asset |
+| `reverse_etl` | one `DltResourceOperator` task per dbt model, read through the warehouse's dlt destination into any dlt destination |
 
 ## Quickstart
 
 ```bash
 pip install "airloom[dlt,dbt]"
 ```
+
+`airloom[dlt]` installs dlt from PyPI. To run a dlt fork that ships the same `dlt` package, install `airloom[dbt]` and
+the fork instead.
 
 Register the importer next to Airflow's YAML importer, on the Dag processor, the workers and the CLI:
 
@@ -100,6 +104,10 @@ warehouse:                     # any dlt destination, with its factory arguments
 staging:
   type: filesystem
   config: {bucket_url: gs://my-bucket/dlt}
+crm:
+  type: postgres
+  config: {credentials: postgresql://loader@crm-db:5432/crm}
+  asset_uri: postgres://crm-db:5432/crm/{dataset}/{table}
 ```
 
 ```yaml
@@ -123,7 +131,10 @@ tables:
   users: {}
   user_details: {}
   orders:                      # dlt's own hint names
-    hints: {primary_key: [id], write_disposition: merge}
+    hints:
+      primary_key: [id]
+      write_disposition: merge
+      incremental: {cursor_path: updated_at, lag: 3600}
     adapters:                  # dlt.destinations.adapters.<name>_adapter
       bigquery: {partition: created_at, cluster: [user_id]}
 ```
@@ -154,6 +165,26 @@ schedule:
     - bigquery://my-project/shop/orders
 ```
 
+```yaml
+# dags/shop/reverse_etl__crm.airloom.yaml
+kind: reverse_etl
+dag_id: reverse_etl__crm
+owner: growth
+manifest: dbt/manifests/shop.json
+warehouse: ${env.warehouse}    # read through dlt's own client for the warehouse
+destination: ${env.crm}
+dataset: crm
+schedule:
+  assets: [bigquery://my-project/marts/customers]
+models:                        # dbt model names; each reads its relation from the manifest
+  customers:
+    columns: [customer_id, email, lifetime_value, updated_at]
+    hints:
+      primary_key: [customer_id]
+      write_disposition: merge
+      incremental: {cursor_path: updated_at}   # pushed down as a WHERE, state kept by dlt
+```
+
 The airloom operators also work in native Airflow YAML Dags:
 
 ```yaml
@@ -173,7 +204,7 @@ tasks:
       dataset_name: shop
 ```
 
-Every dlt DAG has a `refresh` param (`drop_sources`, `drop_resources`, `drop_data`) to reset its pipelines for one
+Every dlt and reverse ETL DAG has a `refresh` param (`drop_sources`, `drop_resources`, `drop_data`) to reset its pipelines for one
 run, and every dbt DAG a `full_refresh` param that passes `--full-refresh` to dbt.
 
 ## CLI

@@ -19,7 +19,7 @@
 
 ## Coding Standards & Patterns
 - **Tests**: Typed (`-> None`, typed fixtures), one module docstring stating what is tested, shared helpers in `tests/_helpers.py`. Edit fixture copies with `rewrite()`, which fails if the text is absent.
-- **Typing**: Strict type hints required. Use `from __future__ import annotations` everywhere.
+- **Typing**: Strict type hints required. Use `from __future__ import annotations` everywhere, except in modules defining dlt resources: dlt inspects their annotations at run time.
 - **Pydantic**: Spec models are strict (`extra="forbid"`, frozen). Unknown keys are errors.
 - **Datetimes**: stdlib `datetime` with an explicit timezone. No pendulum.
 - **Logging**: Operators log through Airflow's task logger (`self.log`).

@@ -10,9 +10,9 @@ from airflow.sdk import DAG, Asset, BaseOperator, Param
 from airflow.sdk.definitions.taskgroup import TaskGroup
 
 from airloom.errors import AirloomError
-from airloom.kinds.common import create_dag, load_spec_defaults, merge_disjoint
+from airloom.kinds.common import create_dag, find_bundle_file, load_spec_defaults, merge_disjoint
 from airloom.manifest import derive_relation_asset_uri, load_relations
-from airloom.project import Project, resolve_inside
+from airloom.project import Project
 from airloom.spec import CosmosDefaults, DbtSpec
 
 
@@ -23,13 +23,6 @@ def parse_choice[E: Enum](choices: type[E], value: str, *, path: Path, key: tupl
         raise AirloomError(
             path=path, message=f"{key[-1]} {value!r} is not one of {[c.value for c in choices]}", key=key
         ) from exc
-
-
-def find_bundle_file(*, project: Project, relpath: str, field: str, label: str, path: Path) -> Path:
-    target = resolve_inside(root=project.root, relpath=relpath, referenced_from=path, key=(field,))
-    if not target.is_file():
-        raise AirloomError(path=path, message=f"{label} {relpath!r} does not exist in the bundle", key=(field,))
-    return target
 
 
 def last_tasks(task_or_group: BaseOperator | TaskGroup) -> list[BaseOperator]:

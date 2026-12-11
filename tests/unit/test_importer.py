@@ -13,7 +13,13 @@ from tests.conftest import BUNDLE
 
 def test_bundle_has_no_import_errors(dagbag: DagBag) -> None:
     assert dagbag.import_errors == {}
-    assert sorted(dagbag.dags) == ["consumer__demo_orders", "dbt__demo", "dlt__demo", "native__dlt_orders"]
+    assert sorted(dagbag.dags) == [
+        "consumer__demo_orders",
+        "dbt__demo",
+        "dlt__demo",
+        "native__dlt_orders",
+        "reverse_etl__demo",
+    ]
 
 
 def test_dag_fileloc_and_code_tab_point_at_the_yaml(dagbag: DagBag) -> None:
@@ -62,6 +68,7 @@ def test_spec_files_are_listed_only_by_airloom() -> None:
         "dags/demo/dbt__demo.airloom.yaml": "AirloomDagImporter",
         "dags/demo/dlt__demo.airloom.yaml": "AirloomDagImporter",
         "dags/demo/native_dlt.yaml": "YamlDagImporter",
+        "dags/demo/reverse_etl__demo.airloom.yaml": "AirloomDagImporter",
     }
 
 
