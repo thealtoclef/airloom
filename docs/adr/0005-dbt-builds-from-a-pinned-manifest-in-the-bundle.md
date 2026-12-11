@@ -20,9 +20,7 @@ bundle.** Cosmos renders one task per model and per test.
 - The spec names every input: `manifest` and `profiles_yml` (both in the bundle; profiles use `env_var()`
   placeholders), `profile`, `target`, `project_dir` (the project's path on the worker image) and
   `dbt_executable`.
-- `schedule_on` lists the asset URIs the DAG waits for.
 - Cosmos is imported lazily; without `airloom[dbt]` the spec fails with an import error naming the extra.
-- Tasks run with `ExecutionMode.LOCAL`.
 
 ## Consequences
 
