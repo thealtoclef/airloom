@@ -27,8 +27,8 @@ import error on that file, and the Code tab shows the YAML you wrote.
 pip install "airloom[dlt,dbt]"
 ```
 
-`airloom[dlt]` installs dlt from PyPI. To run a dlt fork that ships the same `dlt` package, install `airloom[dbt]` and
-the fork instead.
+`airloom[dlt]` installs dlt from PyPI with pyarrow (`dlt[parquet]`). To run a dlt fork that ships the same `dlt`
+package, install `airloom[dbt]`, the fork and pyarrow instead.
 
 Register the importer next to Airflow's YAML importer, on the Dag processor, the workers and the CLI:
 
@@ -204,8 +204,8 @@ tasks:
       dataset_name: shop
 ```
 
-Every dlt and reverse ETL DAG has a `refresh` param (`drop_sources`, `drop_resources`, `drop_data`) to reset its pipelines for one
-run, and every dbt DAG a `full_refresh` param that passes `--full-refresh` to dbt.
+Every dlt and reverse ETL DAG has a `refresh` param (`drop_sources`, `drop_resources`, `drop_data`) to reset its
+pipelines for one run, and every dbt DAG a `full_refresh` param that passes `--full-refresh` to dbt.
 
 ## CLI
 
@@ -219,6 +219,45 @@ airloom schema schemas/       # JSON Schemas for editors: airloom, defaults sets
 `file:line:column: message`, and exits non-zero on any error. `plan` builds the bundle at a git ref and in the
 working tree and prints, as Markdown for a PR comment, every DAG that changes, including through shared files, as a
 diff of Airflow's serialized DAG. Neither needs secrets.
+
+## Deploying
+
+Install airloom, the sources' packages and the providers your destinations need into the Airflow image; Dag
+processors and workers must run the same image. With the official Helm chart, set the importer through the
+environment, one value per deployment:
+
+```yaml
+env:
+  - name: AIRFLOW__DAG_PROCESSOR__DAG_IMPORTER_CONFIGS
+    value: >-
+      [{"classpath": "airloom.importer.AirloomDagImporter", "extensions": [".airloom.yaml"],
+        "kwargs": {"project_file": "airloom.yaml", "environment": "production"}},
+       {"classpath": "airflow.sdk.importers.yaml_importer.YamlDagImporter"}]
+  - name: AIRFLOW__COSMOS__ENABLE_CACHE
+    value: "False"
+```
+
+Serve the DAG repo as a git Dag bundle, and promote between environments by moving the ref each deployment tracks:
+
+```ini
+[dag_processor]
+dag_bundle_config_list = [
+    {"name": "dags", "classpath": "airflow.providers.git.bundles.git.GitDagBundle",
+     "kwargs": {"git_conn_id": "dags_repo", "tracking_ref": "production"}}
+]
+```
+
+In the DAG repo's CI, validate every change and post the plan on the pull request (GitHub Actions):
+
+```yaml
+- uses: actions/checkout@v5
+  with: {fetch-depth: 0}
+- run: pip install "airloom[dlt,dbt]" -r requirements.txt
+- run: airloom validate . --project-file airloom.yaml --environment production
+- run: airloom plan . --base origin/${{ github.base_ref }} --project-file airloom.yaml --environment production > plan.md
+- run: gh pr comment ${{ github.event.number }} --edit-last --create-if-none --body-file plan.md
+  env: {GH_TOKEN: "${{ github.token }}"}
+```
 
 ## Development
 
