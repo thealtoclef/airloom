@@ -1,0 +1,12 @@
+kind: dlt
+dag_id: dlt__demo
+owner: data-platform
+defaults: ingest
+schedule: "0 2 * * *"
+source: demo
+destination: ${env.warehouse}
+dataset: demo
+bootstrap: users
+tasks:
+  users:  {tables: [users, user_details]}
+  orders: {tables: [orders]}

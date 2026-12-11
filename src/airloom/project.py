@@ -1,0 +1,147 @@
+"""Load and resolve a project's files. Reads only files inside the bundle root."""
+
+from __future__ import annotations
+
+import importlib
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import ValidationError
+
+from airloom.errors import AirloomError
+from airloom.spec import DefaultsSet, ProjectFile
+
+ENV_REF = re.compile(r"\$\{env\.([A-Za-z_][A-Za-z0-9_.]*)\}")
+
+
+def read_yaml(path: Path) -> Any:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise AirloomError(path=path, message=f"Cannot read file: {exc.strerror}") from exc
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise AirloomError(path=path, message=f"Invalid YAML: {exc}") from exc
+
+
+def resolve_inside(*, root: Path, relpath: str, referenced_from: Path) -> Path:
+    target = (root / relpath).resolve()
+    if not target.is_relative_to(root.resolve()):
+        raise AirloomError(path=referenced_from, message=f"{relpath!r} resolves outside the bundle")
+    return target
+
+
+def format_validation_error(exc: ValidationError) -> str:
+    lines = []
+    for err in exc.errors(include_url=False):
+        loc = ".".join(str(part) for part in err["loc"]) or "<root>"
+        lines.append(f"{loc}: {err['msg']}")
+    return "; ".join(lines)
+
+
+def import_attribute(import_path: str) -> Any:
+    module_name, _, attribute = import_path.partition(":")
+    obj: Any = importlib.import_module(module_name)
+    for part in attribute.split("."):
+        obj = getattr(obj, part)
+    return obj
+
+
+@dataclass(frozen=True)
+class Project:
+    """A project bound to one environment. Everything here comes from files in the bundle."""
+
+    root: Path
+    environment: str
+    file: ProjectFile
+    env_values: dict[str, Any]
+    _defaults_cache: dict[str, DefaultsSet] = field(default_factory=dict, compare=False, repr=False)
+
+    @classmethod
+    def load(cls, *, root: Path, project_file: str, environment: str) -> Project:
+        project_path = resolve_inside(root=root, relpath=project_file, referenced_from=root)
+        try:
+            parsed = ProjectFile.model_validate(read_yaml(project_path))
+        except ValidationError as exc:
+            raise AirloomError(path=project_path, message=format_validation_error(exc)) from exc
+        if environment not in parsed.environments:
+            raise AirloomError(
+                path=project_path,
+                message=f"Environment {environment!r} is not declared; declared: {parsed.environments}",
+            )
+        env_path = resolve_inside(root=root, relpath=f"envs/{environment}.yaml", referenced_from=project_path)
+        env_values = read_yaml(env_path)
+        if not isinstance(env_values, dict):
+            raise AirloomError(path=env_path, message="Must be a mapping of values")
+        return cls(root=root, environment=environment, file=parsed, env_values=env_values)
+
+    def load_defaults(self, name: str, *, referenced_from: Path) -> DefaultsSet:
+        if name in self._defaults_cache:
+            return self._defaults_cache[name]
+        if name not in self.file.defaults:
+            raise AirloomError(
+                path=referenced_from,
+                message=(
+                    f"Defaults set {name!r} is not declared in the project file; declared: {sorted(self.file.defaults)}"
+                ),
+            )
+        path = resolve_inside(root=self.root, relpath=self.file.defaults[name], referenced_from=referenced_from)
+        try:
+            defaults = DefaultsSet.model_validate(read_yaml(path) or {})
+        except ValidationError as exc:
+            raise AirloomError(path=path, message=format_validation_error(exc)) from exc
+        self._defaults_cache[name] = defaults
+        return defaults
+
+    def resolve_env(self, value: Any, *, referenced_from: Path) -> Any:
+        """Replace `${env.key}` references with values from `envs/<environment>.yaml` only."""
+        if isinstance(value, dict):
+            return {k: self.resolve_env(v, referenced_from=referenced_from) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self.resolve_env(v, referenced_from=referenced_from) for v in value]
+        if not isinstance(value, str):
+            return value
+        if whole := ENV_REF.fullmatch(value):
+            return self.lookup_env(whole.group(1), referenced_from=referenced_from)
+
+        def substitute(match: re.Match[str]) -> str:
+            resolved = self.lookup_env(match.group(1), referenced_from=referenced_from)
+            if isinstance(resolved, (dict, list)):
+                raise AirloomError(
+                    path=referenced_from,
+                    message=f"${{env.{match.group(1)}}} is not a scalar and cannot be embedded in a string",
+                )
+            return str(resolved)
+
+        return ENV_REF.sub(substitute, value)
+
+    def lookup_env(self, key: str, *, referenced_from: Path) -> Any:
+        node: Any = self.env_values
+        for part in key.split("."):
+            if not isinstance(node, dict) or part not in node:
+                raise AirloomError(
+                    path=referenced_from,
+                    message=f"${{env.{key}}} is not defined in envs/{self.environment}.yaml",
+                )
+            node = node[part]
+        return node
+
+    def resolve_source(self, name: str, *, referenced_from: Path) -> str:
+        if name not in self.file.sources:
+            raise AirloomError(path=referenced_from, message=f"Source {name!r} is not declared in the project file")
+        return self.file.sources[name]
+
+    def resolve_callable(self, name: str, *, referenced_from: Path) -> Any:
+        if name not in self.file.callables:
+            raise AirloomError(path=referenced_from, message=f"Callable {name!r} is not declared in the project file")
+        import_path = self.file.callables[name]
+        try:
+            return import_attribute(import_path)
+        except (ImportError, AttributeError) as exc:
+            raise AirloomError(
+                path=referenced_from, message=f"Cannot import callable {name!r} ({import_path}): {exc}"
+            ) from exc

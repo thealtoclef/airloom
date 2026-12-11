@@ -1,0 +1,4 @@
+retries: 2
+retry_delay_seconds: 300
+on_failure_callback: alert_on_failure
+tags: [ingest]

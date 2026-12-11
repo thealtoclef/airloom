@@ -1,0 +1,133 @@
+# airloom
+
+airloom is an Airflow Dag importer. Each `*.airloom.yaml` file in a Dag bundle becomes one DAG, built from native
+dlt, Cosmos and Airflow 3 features: per-table assets, Task SDK operators, Dag versioning. A broken spec is an
+import error on that file, and the Code tab shows the YAML you wrote.
+
+## What it is
+
+- **Specs, not templates**: a spec says what should exist (tables, schedule, destination, owner). Airflow loads it
+  directly; nothing is rendered or synced.
+- **Explicit**: every source, callable, defaults set and environment is named in a file. No discovery, no
+  fallbacks, no values read from Variables or the environment while building a DAG.
+- **Deterministic**: the same commit gives the same serialized DAG on every host, so Dag versions change only on
+  real changes.
+- **Asset-aware**: each dlt task emits one asset per table, and dbt DAGs schedule on those assets.
+
+| Kind  | Builds |
+|-------|--------|
+| `dlt` | one `DltResourceOperator` task per declared group of tables, each with its own dlt pipeline and outlets |
+| `dbt` | a Cosmos `DbtTaskGroup` from a manifest pinned in the bundle |
+
+## Quickstart
+
+```bash
+pip install "airloom[dlt,dbt]"
+```
+
+Register the importer next to Airflow's YAML importer, on the Dag processor, the workers and the CLI:
+
+```ini
+[dag_processor]
+dag_importer_configs = [
+    {"classpath": "airloom.importer.AirloomDagImporter", "extensions": [".airloom.yaml"],
+     "kwargs": {"project_file": "airloom.yaml", "environment": "production"}},
+    {"classpath": "airflow.sdk.importers.yaml_importer.YamlDagImporter"}
+]
+
+[cosmos]
+enable_cache = False
+```
+
+Keep `dag_discovery_safe_mode = True` (the default), otherwise the YAML importer also claims spec files.
+
+## A Dag bundle
+
+```
+airloom.yaml                 # environments, defaults sets, source and callable aliases
+defaults/ingest.yaml         # a named defaults set
+envs/production.yaml         # values for ${env.*}
+dags/<domain>/*.airloom.yaml # specs
+dbt/manifests/*.json         # pinned dbt manifests
+dbt/profiles.yml
+```
+
+```yaml
+# airloom.yaml
+environments: [production]
+defaults:
+  ingest: defaults/ingest.yaml
+sources:
+  shop: my_sources.shop:shop_source
+callables:
+  alert_on_failure: my_alerts:on_failure
+```
+
+```yaml
+# defaults/ingest.yaml
+retries: 2
+retry_delay_seconds: 300
+on_failure_callback: alert_on_failure
+tags: [ingest]
+```
+
+```yaml
+# dags/shop/dlt__shop.airloom.yaml
+kind: dlt
+dag_id: dlt__shop
+owner: data-platform
+defaults: ingest
+schedule: "0 2 * * *"
+source: shop
+destination: ${env.warehouse}
+dataset: shop
+tasks:
+  users:  {tables: [users, user_details]}
+  orders: {tables: [orders]}
+```
+
+```yaml
+# dags/shop/dbt__shop.airloom.yaml
+kind: dbt
+dag_id: dbt__shop
+owner: analytics
+project_name: shop
+manifest: dbt/manifests/shop.json
+project_dir: /opt/dbt/shop
+profiles_yml: dbt/profiles.yml
+profile: shop
+target: production
+dbt_executable: dbt
+schedule_on:
+  - duckdb://local/shop/users
+  - duckdb://local/shop/orders
+```
+
+The airloom operators also work in native Airflow YAML Dags:
+
+```yaml
+$schema: https://airflow.apache.org/schemas/dag/2026-10-30.json
+dag_id: shop_orders
+tasks:
+  - id: orders
+    uses: airloom.operators.dlt.DltResourceOperator
+    with:
+      source: my_sources.shop:shop_source
+      tables: [orders]
+      pipeline_name: shop__orders
+      destination: {type: duckdb, project: local, location: /data/warehouse.duckdb}
+      dataset_name: shop
+```
+
+## Development
+
+```bash
+uv sync --all-extras      # set up the environment
+uv run pytest             # unit tests
+uv run pytest -m e2e      # end-to-end tests on a real Airflow metadata DB
+uv run ruff check --fix   # lint
+uv run ruff format        # format
+uv run ty check           # type check
+```
+
+Design decisions are recorded in `docs/adr/`.

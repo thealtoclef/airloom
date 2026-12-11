@@ -1,0 +1,103 @@
+{
+  "exposures": {},
+  "metadata": {
+    "dbt_schema_version": "https://schemas.getdbt.com/dbt/manifest/v12.json",
+    "project_name": "demo"
+  },
+  "nodes": {
+    "model.demo.stg_orders": {
+      "config": {
+        "materialized": "table"
+      },
+      "depends_on": {
+        "nodes": [
+          "source.demo.raw.orders"
+        ]
+      },
+      "fqn": [
+        "demo",
+        "stg_orders"
+      ],
+      "name": "stg_orders",
+      "original_file_path": "models/stg_orders.sql",
+      "package_name": "demo",
+      "resource_type": "model",
+      "tags": [],
+      "unique_id": "model.demo.stg_orders"
+    },
+    "model.demo.stg_users": {
+      "config": {
+        "materialized": "table"
+      },
+      "depends_on": {
+        "nodes": [
+          "source.demo.raw.users"
+        ]
+      },
+      "fqn": [
+        "demo",
+        "stg_users"
+      ],
+      "name": "stg_users",
+      "original_file_path": "models/stg_users.sql",
+      "package_name": "demo",
+      "resource_type": "model",
+      "tags": [],
+      "unique_id": "model.demo.stg_users"
+    },
+    "model.demo.user_orders": {
+      "config": {
+        "materialized": "table"
+      },
+      "depends_on": {
+        "nodes": [
+          "model.demo.stg_users",
+          "model.demo.stg_orders"
+        ]
+      },
+      "fqn": [
+        "demo",
+        "user_orders"
+      ],
+      "name": "user_orders",
+      "original_file_path": "models/user_orders.sql",
+      "package_name": "demo",
+      "resource_type": "model",
+      "tags": [],
+      "unique_id": "model.demo.user_orders"
+    }
+  },
+  "selectors": {},
+  "sources": {
+    "source.demo.raw.orders": {
+      "config": {},
+      "fqn": [
+        "demo",
+        "raw",
+        "orders"
+      ],
+      "name": "orders",
+      "original_file_path": "models/sources.yml",
+      "package_name": "demo",
+      "resource_type": "source",
+      "source_name": "raw",
+      "tags": [],
+      "unique_id": "source.demo.raw.orders"
+    },
+    "source.demo.raw.users": {
+      "config": {},
+      "fqn": [
+        "demo",
+        "raw",
+        "users"
+      ],
+      "name": "users",
+      "original_file_path": "models/sources.yml",
+      "package_name": "demo",
+      "resource_type": "source",
+      "source_name": "raw",
+      "tags": [],
+      "unique_id": "source.demo.raw.users"
+    }
+  }
+}

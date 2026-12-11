@@ -1,0 +1,53 @@
+[project]
+name = "airloom"
+version = "0.1.0"
+description = "Config-as-code DAGs for Airflow 3.4+: dlt ingestion, dlt reverse ETL and dbt via Cosmos"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = [
+    "apache-airflow>=3.4,<3.5",
+    "pydantic>=2.14.4",
+]
+
+[project.optional-dependencies]
+dlt = [
+    "dlt>=1.33",
+]
+dbt = [
+    "astronomer-cosmos>=1.16.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+test = [
+    "astronomer-cosmos>=1.16.0",
+    "dlt[duckdb]>=1.33.0",
+    "pytest>=9.2.0",
+]
+lint = ["ruff>=0.17.7,<0.18", "ty>=1.4.0,<1.5"]
+
+[tool.uv]
+default-groups = ["test", "lint"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["e2e: slow tests against a real Airflow metadata DB (opt in with -m e2e)"]
+addopts = "-m 'not e2e'"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+extend-select = ["I", "B", "C4", "UP", "SIM"]
+
+[tool.ty.environment]
+extra-paths = ["tests/fixtures/sources"]
+
+[tool.ty.src]
+include = ["src", "tests"]

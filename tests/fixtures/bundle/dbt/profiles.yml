@@ -1,0 +1,6 @@
+demo:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('AIRLOOM_DEMO_DUCKDB', '/tmp/airloom_warehouse.duckdb') }}"

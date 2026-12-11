@@ -1,0 +1,4 @@
+warehouse:
+  type: duckdb
+  project: local
+  location: /tmp/airloom_warehouse.duckdb

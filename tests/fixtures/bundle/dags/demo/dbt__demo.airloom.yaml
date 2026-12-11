@@ -1,0 +1,13 @@
+kind: dbt
+dag_id: dbt__demo
+owner: data-platform
+project_name: demo
+manifest: dbt/manifests/demo.json
+project_dir: /opt/dbt/demo
+profiles_yml: dbt/profiles.yml
+profile: demo
+target: dev
+dbt_executable: dbt
+schedule_on:
+  - duckdb://local/demo/users
+  - duckdb://local/demo/orders

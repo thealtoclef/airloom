@@ -1,0 +1,7 @@
+environments: [dev]
+defaults:
+  ingest: defaults/ingest.yaml
+sources:
+  demo: airloom_demo.sources:demo_source
+callables:
+  alert_on_failure: airloom_demo.alerts:on_failure
