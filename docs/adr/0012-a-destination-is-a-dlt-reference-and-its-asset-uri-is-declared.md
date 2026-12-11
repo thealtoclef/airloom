@@ -35,8 +35,9 @@ staging:
 
 - `execute()` builds both with `Destination.from_reference(type, **config)`; airloom has no destination-specific
   code. Warehouse credentials are dlt's to resolve.
-- `asset_uri` must contain exactly the fields `{dataset}` and `{table}`. Each table's asset is the template filled
-  in, written in the scheme of the provider that owns it.
+- `asset_uri` must contain the fields `{dataset}` and `{table}`, and may contain `{database}`. Each table's asset
+  is the template filled in, written in the scheme of the provider that owns it. Only a dbt manifest gives a
+  relation's database, so a dlt load with `{database}` in its destination's template is an error.
 - `asset_uri` on a table overrides the template for that table.
 - Values that differ per environment come from `${env.<key>}`, also inside strings, so a downstream schedule can
   read `bigquery://${env.project}/shop/orders`.

@@ -50,6 +50,9 @@ on_warning_callback: alert_on_dbt_warning
 - `execution_mode` and each `operator_args` key may be set in the spec or in its defaults set, not both.
 - `operator_args` keys airloom sets are errors: `full_refresh`, `emit_datasets`, `vars` (use `dbt_vars`), and the
   task arguments airloom derives (`task_id`, `owner`, `outlets`, `inlets`, `params`, `dag`, `task_group`).
+- An `operator_args` key that no task class Cosmos renders takes in its constructor, or in a base class's, is an
+  error: Cosmos passes `operator_args` to every task and drops what a class does not accept, so a misspelt key
+  would otherwise be ignored.
 - `on_warning_callback` is a callable alias from `airloom.yaml`.
 - Every `kind: dbt` DAG has a boolean param `full_refresh`, default `false`, passed to every Cosmos task as
   `full_refresh`, which dbt `run`, `seed` and `build` turn into `--full-refresh`.
@@ -61,4 +64,5 @@ on_warning_callback: alert_on_dbt_warning
   Kubernetes needs the `cncf.kubernetes` provider installed, as Cosmos requires.
 - Pod details that are not plain values (volumes, sidecars, security contexts, secrets as environment) live in the
   pod template file, which is a path in the Airflow image.
-- An unknown `operator_args` key fails the build with the operator's error, on the spec's file.
+- An unknown `operator_args` key fails the build on the file that sets it, the spec or its defaults set. A key
+  that only some of the rendered task classes take (a test-only flag) is accepted and reaches only those tasks.

@@ -31,6 +31,8 @@ asset_uri: ${env.warehouse.asset_uri}     # e.g. bigquery://my-project/{dataset}
 - The outlet goes on the last task of the node: the test task when tests run after each model, otherwise the task
   that builds it. A consumer starts only after the model's tests have passed.
 - Ephemeral models get no outlet.
+- A node without a `database` in the manifest (some adapters have none) fails the build if the template has
+  `{database}`.
 - Cosmos's own dataset emission is turned off (`emit_datasets=False`), so each model has one asset.
 
 ## Consequences
@@ -38,4 +40,5 @@ asset_uri: ${env.warehouse.asset_uri}     # e.g. bigquery://my-project/{dataset}
 - The same template serves `kind: dlt` and `kind: dbt`, so a table and the models built from it share one URI
   scheme, and a dlt table rebuilt by dbt under the same schema and name is the same asset.
 - Models appear in Airflow's asset graph as soon as the DAG is parsed, and the plan diff shows each model's asset.
-- A project that writes to several databases needs `{database}` in its template.
+- A project that writes to several databases needs `{database}` in its template, and then cannot share it with a
+  dlt load, which has no database to fill in.

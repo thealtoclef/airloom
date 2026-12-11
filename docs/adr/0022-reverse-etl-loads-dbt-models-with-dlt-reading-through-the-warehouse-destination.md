@@ -17,8 +17,8 @@ dlt offers three ways to read a table back:
 
 ## Considered Options
 
-- **dlt's fork-only `dlt.helpers.dbt.reverse_etl`, configured in dbt `meta`.** Rejected: not in released dlt, and
-  it moves the DAG's shape out of the bundle into the dbt project.
+- **A reverse ETL helper configured in dbt `meta`, as some dlt distributions ship.** Rejected: not in released
+  dlt, and it moves the DAG's shape out of the bundle into the dbt project.
 - **`sql_table`.** Rejected: a second credential per warehouse and a dialect dependency that lags the warehouse.
 - **A spec that names a reader source.** Rejected: every spec would map manifest fields onto that reader's argument
   names.
@@ -51,13 +51,15 @@ models:
 
 - A model is found by name among the manifest's models, seeds and snapshots; an unknown, ambiguous or ephemeral
   model is an error when the DAG is built.
-- `relation_source(warehouse, database, schema, table, columns, chunk_size)` builds the warehouse with
-  `Destination.from_reference`, selects `database.schema.alias` (all columns, or `columns`) in the warehouse's SQL
-  dialect with sqlglot, and yields Arrow batches of `chunk_size` rows (default 50 000). Its resource is named after
-  the alias, which is therefore the loaded table's name unless a `table_name` hint renames it.
+- `relation_source(warehouse, relation, schema, table, columns, chunk_size)` builds the warehouse with
+  `Destination.from_reference`, opens its SQL client on dataset `schema`, and selects from `relation`, the node's
+  `relation_name` as dbt rendered it with the adapter's quoting, in the warehouse's SQL dialect with sqlglot. Column
+  names are case-folded the way the destination folds identifiers, then quoted. It yields Arrow batches of
+  `chunk_size` rows (default 50 000). Its resource is named `table`, the node's alias, which is therefore the
+  loaded table's name unless a `table_name` hint renames it.
 - An `incremental` hint is pushed down as a `WHERE` on the cursor with the same rules as `sql_table` (range ends,
   `min`/`max`, missing cursor values, row order), and dlt then deduplicates and keeps the cursor in the pipeline's
-  state.
+  state. The cursor must be a column name.
 - Each task's inlet is the model's asset, from the warehouse's `asset_uri` template; its outlet is the loaded table's
   asset, from the destination's.
 - The pipeline is named `reverse_etl__<model>`, and its schema after it.
@@ -70,4 +72,7 @@ models:
   and to read (reverse ETL).
 - Any destination dlt has, including `@dlt.destination` sinks referenced as `destination` with a
   `destination_callable`, is a reverse ETL target without airloom code.
-- The warehouse must be a dlt SQL destination, and workers need pyarrow (in the `airloom[dlt]` extra).
+- The warehouse must be a dlt SQL destination with a SQL dialect, and workers need pyarrow (in the `airloom[dlt]`
+  extra).
+- A dbt model with several versions has one node per version under the same name, so it is ambiguous and cannot
+  be loaded until a spec can name a version.
