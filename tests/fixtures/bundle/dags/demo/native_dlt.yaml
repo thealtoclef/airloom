@@ -5,7 +5,11 @@ tasks:
     uses: airloom.operators.dlt.DltResourceOperator
     with:
       source: airloom_demo.sources:demo_source
-      tables: [orders]
+      table: orders
+      source_secrets: {api_token: {env: AIRLOOM_DEMO_TOKEN}}
       pipeline_name: demo__native_orders
-      destination: {type: duckdb, project: local, location: /tmp/airloom_warehouse.duckdb}
+      destination:
+        type: duckdb
+        config: {credentials: /tmp/airloom/warehouse.duckdb}
+        asset_uri: duckdb://warehouse/{dataset}/{table}
       dataset_name: demo

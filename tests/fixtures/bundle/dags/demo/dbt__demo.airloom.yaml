@@ -8,6 +8,7 @@ profiles_yml: dbt/profiles.yml
 profile: demo
 target: dev
 dbt_executable: dbt
-schedule_on:
-  - duckdb://local/demo/users
-  - duckdb://local/demo/orders
+schedule:
+  assets:
+    - duckdb://warehouse/demo/users
+    - duckdb://warehouse/demo/orders

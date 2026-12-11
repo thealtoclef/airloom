@@ -36,7 +36,7 @@
 - A design decision is written as an ADR in `docs/adr/NNNN-<the-decision-as-a-sentence>.md` when it is implemented, never ahead for the whole plan. Structure: title, context in prose, `## Considered Options`, `## Decision`, `## Consequences`.
 
 ## Project Structure
-- `src/airloom/`: importer, project loading, spec models, kinds, operators
+- `src/airloom/`: importer, project loading, spec models, kinds, operators, error positions
 - `docs/adr/`: Architecture Decision Records
 - `tests/`: unit tests; `tests/probes/` subprocess probes for purity and import time; `tests/fixtures/bundle/` a sample DAG repo
 

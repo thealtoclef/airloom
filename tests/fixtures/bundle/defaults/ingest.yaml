@@ -1,4 +1,8 @@
-retries: 2
-retry_delay_seconds: 300
-on_failure_callback: alert_on_failure
+default_args:
+  retries: 2
+  retry_delay: 300
+  queue: ingest
+  on_failure_callback: alert_on_failure
 tags: [ingest]
+dlt_config:
+  runtime.dlthub_telemetry: false

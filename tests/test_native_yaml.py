@@ -16,8 +16,8 @@ def dagbag():
 @pytest.mark.parametrize(
     ("dag_id", "task_id", "uris"),
     [
-        ("native__dlt_orders", "orders", ["duckdb://local/demo/orders"]),
-        ("dlt__demo", "users", ["duckdb://local/demo/user_details", "duckdb://local/demo/users"]),
+        ("native__dlt_orders", "orders", ["duckdb://warehouse/demo/orders"]),
+        ("dlt__demo", "user_details", ["duckdb://warehouse/demo/user_details"]),
     ],
 )
 def test_outlets_survive_serialization_round_trip(dagbag, dag_id, task_id, uris):

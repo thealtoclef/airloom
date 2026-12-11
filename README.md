@@ -12,11 +12,12 @@ import error on that file, and the Code tab shows the YAML you wrote.
   fallbacks, no values read from Variables or the environment while building a DAG.
 - **Deterministic**: the same commit gives the same serialized DAG on every host, so Dag versions change only on
   real changes.
-- **Asset-aware**: each dlt task emits one asset per table, and dbt DAGs schedule on those assets.
+- **Asset-aware**: every table a DAG writes is an asset (a dlt table, a dbt model), and any DAG can run on a cron, on
+  the assets it reads, or both.
 
 | Kind  | Builds |
 |-------|--------|
-| `dlt` | one `DltResourceOperator` task per declared group of tables, each with its own dlt pipeline and outlets |
+| `dlt` | one `DltResourceOperator` task per table, each with its own dlt pipeline, schema and asset |
 | `dbt` | a Cosmos `DbtTaskGroup` from a manifest pinned in the bundle |
 
 ## Quickstart
@@ -65,10 +66,27 @@ callables:
 
 ```yaml
 # defaults/ingest.yaml
-retries: 2
-retry_delay_seconds: 300
-on_failure_callback: alert_on_failure
+default_args:                # Airflow's BaseOperator arguments; durations in seconds
+  executor: KubernetesExecutor
+  queue: ingest
+  retries: 2
+  retry_delay: 300
+  on_failure_callback: alert_on_failure
+  executor_config: {pod_template_file: /opt/airflow/pod_templates/ingest.yaml}
 tags: [ingest]
+dlt_config:                  # dlt's own config keys, applied to each run
+  runtime.request_timeout: 120
+```
+
+```yaml
+# envs/production.yaml
+warehouse:                     # any dlt destination, with its factory arguments
+  type: bigquery
+  config: {project_id: my-project, location: EU}
+  asset_uri: bigquery://my-project/{dataset}/{table}
+staging:
+  type: filesystem
+  config: {bucket_url: gs://my-bucket/dlt}
 ```
 
 ```yaml
@@ -77,13 +95,24 @@ kind: dlt
 dag_id: dlt__shop
 owner: data-platform
 defaults: ingest
-schedule: "0 2 * * *"
+schedule:
+  cron: "0 2 * * *"
+  timezone: Europe/Berlin
 source: shop
+source_kwargs:
+  store: main
+source_secrets:                # resolved on the worker when the task runs
+  api_token: {env: SHOP_API_TOKEN}
 destination: ${env.warehouse}
+staging: ${env.staging}
 dataset: shop
-tasks:
-  users:  {tables: [users, user_details]}
-  orders: {tables: [orders]}
+tables:
+  users: {}
+  user_details: {}
+  orders:                      # dlt's own hint names
+    hints: {primary_key: [id], write_disposition: merge}
+    adapters:                  # dlt.destinations.adapters.<name>_adapter
+      bigquery: {partition: created_at, cluster: [user_id]}
 ```
 
 ```yaml
@@ -98,9 +127,10 @@ profiles_yml: dbt/profiles.yml
 profile: shop
 target: production
 dbt_executable: dbt
-schedule_on:
-  - duckdb://local/shop/users
-  - duckdb://local/shop/orders
+schedule:
+  assets:
+    - bigquery://my-project/shop/users
+    - bigquery://my-project/shop/orders
 ```
 
 The airloom operators also work in native Airflow YAML Dags:
@@ -113,11 +143,30 @@ tasks:
     uses: airloom.operators.dlt.DltResourceOperator
     with:
       source: my_sources.shop:shop_source
-      tables: [orders]
+      table: orders
       pipeline_name: shop__orders
-      destination: {type: duckdb, project: local, location: /data/warehouse.duckdb}
+      destination:
+        type: duckdb
+        config: {credentials: /data/warehouse.duckdb}
+        asset_uri: duckdb://warehouse/{dataset}/{table}
       dataset_name: shop
 ```
+
+Every dlt DAG has a `refresh` param (`drop_sources`, `drop_resources`, `drop_data`) to reset its pipelines for one
+run.
+
+## CLI
+
+```bash
+airloom validate path/to/bundle --project-file airloom.yaml --environment production
+airloom plan path/to/bundle --base origin/main --project-file airloom.yaml --environment production
+airloom schema schemas/       # JSON Schemas for editors: airloom, defaults sets, specs
+```
+
+`validate` imports every spec through the same importer the Dag processor runs, prints each error as
+`file:line:column: message`, and exits non-zero on any error. `plan` builds the bundle at a git ref and in the
+working tree and prints, as Markdown for a PR comment, every DAG that changes, including through shared files, as a
+diff of Airflow's serialized DAG. Neither needs secrets.
 
 ## Development
 

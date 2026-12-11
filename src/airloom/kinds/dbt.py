@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from airflow.sdk import DAG, Asset
+from airflow.sdk import DAG
 
 from airloom.errors import AirloomError
-from airloom.kinds.common import build_default_args, build_tags
+from airloom.kinds.common import build_default_args, build_schedule, build_tags
 from airloom.project import Project, resolve_inside
 from airloom.spec import DbtSpec
 
@@ -19,17 +19,32 @@ def build_dbt_dag(*, spec: DbtSpec, project: Project, path: Path) -> DAG:
     except ImportError as exc:
         raise AirloomError(path=path, message="kind: dbt needs the 'airloom[dbt]' extra (astronomer-cosmos)") from exc
 
-    manifest_path = resolve_inside(root=project.root, relpath=spec.manifest, referenced_from=path)
-    if not manifest_path.is_file():
-        raise AirloomError(path=path, message=f"Manifest {spec.manifest!r} does not exist in the bundle")
+    if spec.defaults is not None and project.load_defaults(spec.defaults, referenced_from=path).dlt_config:
+        raise AirloomError(
+            path=path,
+            message=f"Defaults set {spec.defaults!r} has dlt_config, which kind: dbt does not use",
+            key=("defaults",),
+        )
 
-    profiles_path = resolve_inside(root=project.root, relpath=spec.profiles_yml, referenced_from=path)
+    manifest_path = resolve_inside(root=project.root, relpath=spec.manifest, referenced_from=path, key=("manifest",))
+    if not manifest_path.is_file():
+        raise AirloomError(
+            path=path, message=f"Manifest {spec.manifest!r} does not exist in the bundle", key=("manifest",)
+        )
+
+    profiles_path = resolve_inside(
+        root=project.root, relpath=spec.profiles_yml, referenced_from=path, key=("profiles_yml",)
+    )
     if not profiles_path.is_file():
-        raise AirloomError(path=path, message=f"Profiles file {spec.profiles_yml!r} does not exist in the bundle")
+        raise AirloomError(
+            path=path,
+            message=f"Profiles file {spec.profiles_yml!r} does not exist in the bundle",
+            key=("profiles_yml",),
+        )
 
     with DAG(
         dag_id=spec.dag_id,
-        schedule=[Asset(uri) for uri in spec.schedule_on] or None,
+        schedule=build_schedule(spec=spec, path=path),
         description=spec.description,
         tags=build_tags(spec=spec, project=project, path=path),
         default_args=build_default_args(spec=spec, project=project, path=path),

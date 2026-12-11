@@ -19,6 +19,7 @@ from airflow.sdk.importers.base import (
 
 from airloom.build import build_dag
 from airloom.errors import AirloomError
+from airloom.positions import render_error
 from airloom.project import Project
 
 if TYPE_CHECKING:
@@ -72,7 +73,7 @@ class AirloomDagImporter(AbstractDagImporter[AirloomDagDefinition]):
             result.dags.append(build_dag(spec_path=definition.path, project=project))
         except AirloomError as exc:
             error_type = "import" if Path(exc.path) == definition.path else "project"
-            result.errors.append(DagImportError(source_reference=ref, message=str(exc), error_type=error_type))
+            result.errors.append(DagImportError(source_reference=ref, message=render_error(exc), error_type=error_type))
         except Exception as exc:  # noqa: BLE001 - the importer contract is to report, never raise
             result.errors.append(
                 DagImportError(

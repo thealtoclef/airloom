@@ -6,7 +6,10 @@ import dlt
 
 
 @dlt.source(name="demo")
-def demo_source():
+def demo_source(api_token: str = dlt.secrets.value):
+    if not api_token:
+        raise ValueError("api_token is empty")
+
     @dlt.resource(primary_key="id", write_disposition="merge")
     def users():
         yield [

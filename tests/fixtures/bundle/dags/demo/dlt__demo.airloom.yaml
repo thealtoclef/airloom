@@ -2,11 +2,21 @@ kind: dlt
 dag_id: dlt__demo
 owner: data-platform
 defaults: ingest
-schedule: "0 2 * * *"
+schedule:
+  cron: "0 2 * * *"
+  timezone: Asia/Ho_Chi_Minh
+dlt_config:
+  normalize.loader_file_format: jsonl
 source: demo
+source_settings:
+  max_table_nesting: 0
+source_secrets:
+  api_token: {env: AIRLOOM_DEMO_TOKEN}
 destination: ${env.warehouse}
 dataset: demo
 bootstrap: users
-tasks:
-  users:  {tables: [users, user_details]}
-  orders: {tables: [orders]}
+tables:
+  users: {}
+  user_details: {}
+  orders:
+    hints: {primary_key: [id], write_disposition: merge}

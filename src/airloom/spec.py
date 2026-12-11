@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import string
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 IMPORT_PATH_PATTERN = r"^[A-Za-z_][\w.]*:[A-Za-z_][\w.]*$"
 IDENTIFIER_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
@@ -12,6 +13,8 @@ IDENTIFIER_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
 ImportPath = Annotated[str, StringConstraints(pattern=IMPORT_PATH_PATTERN)]
 Identifier = Annotated[str, StringConstraints(pattern=IDENTIFIER_PATTERN)]
 DagId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.\-]+$", max_length=250)]
+DltConfigKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][\w]*(\.[A-Za-z_][\w]*)+$")]
+DltConfigValue = str | int | float | bool
 
 
 class StrictModel(BaseModel):
@@ -30,27 +33,94 @@ class ProjectFile(StrictModel):
 class DefaultsSet(StrictModel):
     """A named set of task defaults that a spec opts into with `defaults: <name>`."""
 
-    retries: int | None = Field(default=None, ge=0)
-    retry_delay_seconds: int | None = Field(default=None, ge=0)
-    pool: str | None = None
-    on_failure_callback: Identifier | None = None
+    default_args: dict[str, Any] = Field(default_factory=dict)
     tags: list[str] = Field(default_factory=list)
+    dlt_config: dict[DltConfigKey, DltConfigValue] = Field(default_factory=dict)
 
 
-class Destination(StrictModel):
-    """A warehouse destination as declared in `envs/<environment>.yaml`."""
+class DestinationSpec(StrictModel):
+    """A dlt destination by name, the arguments of its factory, and the asset URI template of its tables."""
 
-    type: Literal["duckdb"]
-    project: str = Field(min_length=1)
-    location: str = Field(min_length=1)
+    type: str = Field(min_length=1)
+    config: dict[str, Any] = Field(default_factory=dict)
+    asset_uri: str = Field(min_length=1)
+
+    @field_validator("asset_uri")
+    @classmethod
+    def check_asset_uri(cls, value: str) -> str:
+        fields = {name for _, name, _, _ in string.Formatter().parse(value) if name is not None}
+        if fields != {"dataset", "table"}:
+            raise ValueError("asset_uri must contain exactly the fields {dataset} and {table}")
+        return value
 
 
-class TaskSpec(StrictModel):
-    tables: list[Identifier] = Field(min_length=1)
+class StagingSpec(StrictModel):
+    """A dlt staging destination by name and the arguments of its factory."""
+
+    type: str = Field(min_length=1)
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class EnvSecret(StrictModel):
+    """A worker environment variable, read in `execute()`."""
+
+    env: str = Field(min_length=1)
+
+
+class ConnectionSecret(StrictModel):
+    """One field of an Airflow Connection, read through the Task SDK in `execute()`."""
+
+    connection: str = Field(min_length=1)
+    field: Literal["login", "password", "host", "port", "schema"]
+
+
+SecretRef = EnvSecret | ConnectionSecret
+
+
+WriteDisposition = Literal["skip", "append", "replace", "merge"]
+SchemaContractMode = Literal["evolve", "discard_value", "freeze", "discard_row"]
+SchemaContract = SchemaContractMode | dict[Literal["tables", "columns", "data_type"], SchemaContractMode]
+
+
+class TableHints(StrictModel):
+    """Arguments of dlt's `resource.apply_hints`, under dlt's names."""
+
+    table_name: Identifier | None = None
+    write_disposition: WriteDisposition | dict[str, Any] | None = None
+    primary_key: str | list[str] | None = None
+    merge_key: str | list[str] | None = None
+    columns: dict[str, dict[str, Any]] | None = None
+    schema_contract: SchemaContract | None = None
+
+
+class SourceSettings(StrictModel):
+    """Attributes set on the dlt source object."""
+
+    max_table_nesting: int | None = Field(default=None, ge=0)
+    root_key: bool | None = None
+    schema_contract: SchemaContract | None = None
 
 
 class TableSpec(StrictModel):
     asset_uri: str | None = None
+    hints: TableHints | None = None
+    adapters: dict[Identifier, dict[str, Any]] = Field(default_factory=dict)
+
+
+class ScheduleSpec(StrictModel):
+    """A cron with its timezone, upstream asset URIs, or both."""
+
+    cron: str | None = None
+    timezone: str | None = None
+    assets: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def check_parts(self) -> ScheduleSpec:
+        if (self.cron is None) != (self.timezone is None):
+            raise ValueError("A schedule's cron and timezone are set together")
+        if self.cron is None and not self.assets:
+            raise ValueError("A schedule needs a cron with a timezone, assets, or both")
+        return self
 
 
 class DagSpecBase(StrictModel):
@@ -59,18 +129,21 @@ class DagSpecBase(StrictModel):
     defaults: Identifier | None = None
     description: str | None = None
     tags: list[str] = Field(default_factory=list)
+    schedule: ScheduleSpec | None = None
 
 
 class DltSpec(DagSpecBase):
     kind: Literal["dlt"]
-    schedule: str | None = None
     source: Identifier
     source_kwargs: dict[str, Any] = Field(default_factory=dict)
-    destination: Destination
+    source_secrets: dict[Identifier, SecretRef] = Field(default_factory=dict)
+    source_settings: SourceSettings | None = None
+    destination: DestinationSpec
+    staging: StagingSpec | None = None
     dataset: Identifier
-    tasks: dict[Identifier, TaskSpec] = Field(min_length=1)
-    tables: dict[Identifier, TableSpec] = Field(default_factory=dict)
+    tables: dict[Identifier, TableSpec] = Field(min_length=1)
     bootstrap: Identifier | None = None
+    dlt_config: dict[DltConfigKey, DltConfigValue] = Field(default_factory=dict)
 
 
 class DbtSpec(DagSpecBase):
@@ -82,4 +155,3 @@ class DbtSpec(DagSpecBase):
     profile: str = Field(min_length=1)
     target: str = Field(min_length=1)
     dbt_executable: str = Field(min_length=1)
-    schedule_on: list[str] = Field(default_factory=list)
