@@ -22,12 +22,12 @@ def bound(incremental: Any, *, last_value: Any) -> Any:
     return incremental
 
 
-def render(**kwargs: Any) -> str:
-    defaults: dict[str, Any] = {"database": "wh", "schema": "marts", "table": "orders", "columns": None}
-    return build_select(**{**defaults, **kwargs}).sql(dialect=DUCKDB)
+def render(*, dialect: str = DUCKDB, casefold: Any = str, **kwargs: Any) -> str:
+    arguments: dict[str, Any] = {"relation": '"wh"."marts"."orders"', "columns": None, **kwargs}
+    return build_select(**arguments, dialect=dialect, casefold=casefold).sql(dialect=dialect)
 
 
-def test_selects_every_column_of_the_fully_qualified_relation() -> None:
+def test_selects_every_column_of_the_relation_as_dbt_names_it() -> None:
     assert render(incremental=None) == 'SELECT * FROM "wh"."marts"."orders"'
 
 
@@ -56,9 +56,43 @@ def test_incremental_range_is_pushed_down_like_sql_table(arguments: dict[str, An
     assert render(incremental=incremental) == f'SELECT * FROM "wh"."marts"."orders" WHERE {where}'
 
 
+def test_lag_widens_the_pushed_down_range() -> None:
+    incremental = bound(dlt.sources.incremental("id", lag=2), last_value=5)
+    # dlt subtracts the lag from the last value when it binds the incremental to the resource
+    incremental._start_value = 3
+    assert render(incremental=incremental).endswith('WHERE "id" >= 3')
+
+
+def test_exclude_missing_cursor_values_applies_from_the_first_run() -> None:
+    incremental = dlt.sources.incremental("id", on_cursor_value_missing="exclude")
+    assert render(incremental=incremental).endswith('WHERE NOT "id" IS NULL')
+
+
+def test_a_nested_cursor_path_cannot_be_pushed_down() -> None:
+    with pytest.raises(ValueError, match="Cursor path 'data.id' must be a column name"):
+        render(incremental=dlt.sources.incremental("data.id"))
+
+
+def test_case_folding_warehouses_get_folded_columns_and_dbts_own_relation_name() -> None:
+    incremental = bound(dlt.sources.incremental("updated_at"), last_value=5)
+    sql = render(
+        relation="ANALYTICS.MARTS.CUSTOMERS",
+        columns=["customer_id", "updated_at"],
+        incremental=incremental,
+        dialect="snowflake",
+        casefold=str.upper,
+    )
+    assert sql == 'SELECT "CUSTOMER_ID", "UPDATED_AT" FROM ANALYTICS.MARTS.CUSTOMERS WHERE "UPDATED_AT" >= 5'
+
+
 def test_row_order_follows_the_cursor() -> None:
     incremental = bound(dlt.sources.incremental("id", row_order="desc"), last_value=5)
     assert render(incremental=incremental).endswith('WHERE "id" >= 5 ORDER BY "id" DESC')
+
+
+def test_row_order_is_relative_to_a_min_cursor() -> None:
+    incremental = bound(dlt.sources.incremental("id", last_value_func=min, row_order="asc"), last_value=5)
+    assert render(incremental=incremental).endswith('WHERE "id" <= 5 ORDER BY "id" DESC')
 
 
 def test_a_custom_last_value_function_reads_everything() -> None:
@@ -77,7 +111,7 @@ def test_loads_a_relation_incrementally_into_any_destination(tmp_path: Path) -> 
     def load() -> dict[str, int]:
         source = relation_source(
             warehouse={"type": "duckdb", "config": {"credentials": str(warehouse)}},
-            database="warehouse",
+            relation='"warehouse"."marts"."orders"',
             schema="marts",
             table="orders",
             chunk_size=2,
@@ -116,7 +150,7 @@ def test_loads_a_relation_without_an_incremental(tmp_path: Path) -> None:
 
     source = relation_source(
         warehouse={"type": "duckdb", "config": {"credentials": str(warehouse)}},
-        database="warehouse",
+        relation='"warehouse"."marts"."users"',
         schema="marts",
         table="users",
         columns=["name"],

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -16,13 +17,23 @@ from airloom.project import Project
 from airloom.spec import CosmosDefaults, DbtSpec
 
 
-def parse_choice[E: Enum](choices: type[E], value: str, *, path: Path, key: tuple[str, ...]) -> E:
+def parse_choice[E: Enum](*, choices: type[E], value: str, path: Path, key: tuple[str, ...]) -> E:
     try:
         return choices(value)
     except ValueError as exc:
         raise AirloomError(
             path=path, message=f"{key[-1]} {value!r} is not one of {[c.value for c in choices]}", key=key
         ) from exc
+
+
+def accepted_arguments(operator_class: type) -> set[str]:
+    """Every keyword an operator class or one of its bases names in its constructor."""
+    names: set[str] = set()
+    for klass in operator_class.__mro__:
+        if "__init__" in klass.__dict__:
+            parameters = inspect.signature(klass.__dict__["__init__"]).parameters.values()
+            names |= {p.name for p in parameters if p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)}
+    return names
 
 
 def last_tasks(task_or_group: BaseOperator | TaskGroup) -> list[BaseOperator]:
@@ -58,22 +69,35 @@ def build_dbt_dag(*, spec: DbtSpec, project: Project, path: Path) -> DAG:
     )
 
     execution: dict[str, Any] = {}
-    modes = [mode for mode in (spec.execution_mode, cosmos.execution_mode) if mode is not None]
-    if len(modes) == 2:
+    if spec.execution_mode is not None and cosmos.execution_mode is not None:
         raise AirloomError(
             path=path,
             message=f"execution_mode is set in both the spec and defaults set {spec.defaults!r}",
             key=("execution_mode",),
         )
-    if modes:
-        execution["execution_mode"] = parse_choice(ExecutionMode, modes[0], path=path, key=("execution_mode",))
+    if spec.execution_mode is not None:
+        execution["execution_mode"] = parse_choice(
+            choices=ExecutionMode, value=spec.execution_mode, path=path, key=("execution_mode",)
+        )
+    if spec.defaults is not None and cosmos.execution_mode is not None:
+        execution["execution_mode"] = parse_choice(
+            choices=ExecutionMode,
+            value=cosmos.execution_mode,
+            path=project.defaults_path(spec.defaults, referenced_from=path),
+            key=("cosmos", "execution_mode"),
+        )
     if spec.test_indirect_selection is not None:
         execution["test_indirect_selection"] = parse_choice(
-            TestIndirectSelection, spec.test_indirect_selection, path=path, key=("test_indirect_selection",)
+            choices=TestIndirectSelection,
+            value=spec.test_indirect_selection,
+            path=path,
+            key=("test_indirect_selection",),
         )
     render: dict[str, Any] = {}
     if spec.test_behavior is not None:
-        render["test_behavior"] = parse_choice(TestBehavior, spec.test_behavior, path=path, key=("test_behavior",))
+        render["test_behavior"] = parse_choice(
+            choices=TestBehavior, value=spec.test_behavior, path=path, key=("test_behavior",)
+        )
     group_args: dict[str, Any] = {}
     if spec.on_warning_callback is not None:
         group_args["on_warning_callback"] = project.resolve_callable(
@@ -85,7 +109,9 @@ def build_dbt_dag(*, spec: DbtSpec, project: Project, path: Path) -> DAG:
             False, type="boolean", description="Rebuild incremental models and seeds from scratch: dbt --full-refresh"
         )
     }
-    with create_dag(spec=spec, own_params=own_params, project=project, path=path) as dag:
+    # cosmos and kubernetes template strings that must stay strings (env, flags); cosmos reads a rendered
+    # "False" as false
+    with create_dag(spec=spec, own_params=own_params, render_native=False, project=project, path=path) as dag:
         group = DbtTaskGroup(
             group_id=spec.project_name,
             project_config=ProjectConfig(
@@ -109,11 +135,25 @@ def build_dbt_dag(*, spec: DbtSpec, project: Project, path: Path) -> DAG:
             },
             **group_args,
         )
+        # cosmos passes operator_args to every task and drops what a class does not take, so a misspelt
+        # argument would be ignored silently
+        accepted = set().union(*(accepted_arguments(type(task)) for task in dag.tasks))
+        if unknown := sorted(set(operator_args) - accepted):
+            message = f"operator_args {unknown} are not arguments of any task Cosmos renders"
+            if spec.defaults is not None and unknown[0] in cosmos.operator_args:
+                raise AirloomError(
+                    path=project.defaults_path(spec.defaults, referenced_from=path),
+                    message=message,
+                    key=("cosmos", "operator_args", unknown[0]),
+                )
+            raise AirloomError(path=path, message=message, key=("operator_args", unknown[0]))
         for unique_id, task_or_group in group.tasks_map.items():
             relation = relations.get(unique_id)
             if relation is None or relation.is_ephemeral:
                 continue
-            uri = derive_relation_asset_uri(template=spec.asset_uri, relation=relation)
+            uri = derive_relation_asset_uri(
+                template=spec.asset_uri, relation=relation, referenced_from=path, key=("asset_uri",)
+            )
             for task in last_tasks(task_or_group):
                 task.outlets = [*task.outlets, Asset(uri)]
     return dag

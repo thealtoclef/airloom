@@ -73,6 +73,10 @@ def test_any_dlt_destination_by_name_with_its_declared_uri() -> None:
             "Template must contain the fields {dataset} and {table}",
         ),
         ({"destination": {**BIGQUERY, "project_id": "x"}}, "Extra inputs are not permitted"),
+        (
+            {"destination": {**BIGQUERY, "asset_uri": "bigquery://{database}/{dataset}/{table}"}},
+            "has {database}, which only a dbt manifest provides",
+        ),
         ({"staging": {"config": {}}}, "type"),
         ({"source_secrets": {"token": {"env": "A", "connection": "b"}}}, "Extra inputs are not permitted"),
         (

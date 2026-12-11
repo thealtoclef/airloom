@@ -20,6 +20,7 @@ def test_each_model_is_a_task_rendered_by_cosmos(dagbag: DagBag) -> None:
     dag = dagbag.dags["dbt__demo"]
     assert sorted(dag.task_ids) == [
         "demo.int_orders_run",
+        "demo.order_statuses_seed",
         "demo.stg_orders_run",
         "demo.stg_users_run",
         "demo.user_orders.run",
@@ -33,6 +34,7 @@ def test_each_relation_is_an_asset_on_the_task_that_completes_it(dagbag: DagBag)
     assert outlets == {
         "demo.stg_users_run": ["duckdb://warehouse/marts/stg_users"],
         "demo.stg_orders_run": ["duckdb://warehouse/marts/stg_orders"],
+        "demo.order_statuses_seed": ["duckdb://warehouse/marts/order_statuses"],
         # ephemeral: no relation, no asset
         "demo.int_orders_run": [],
         # tests run after the model, so consumers wait for them; the asset is named after the alias
@@ -53,6 +55,30 @@ def test_without_tests_after_each_model_the_asset_is_on_its_run_task(tmp_path: P
     dag = load_dagbag(bundle).dags["dbt__demo"]
 
     assert [o.uri for o in dag.get_task("demo.user_orders_run").outlets] == ["duckdb://warehouse/marts/customer_orders"]
+
+
+def test_tests_after_all_models_leave_the_asset_on_the_run_task(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(bundle / SPEC, old="test_behavior: after_each", new="test_behavior: after_all")
+
+    dag = load_dagbag(bundle).dags["dbt__demo"]
+
+    assert [o.uri for o in dag.get_task("demo.user_orders_run").outlets] == ["duckdb://warehouse/marts/customer_orders"]
+    assert dag.get_task("demo.demo_test").outlets == []
+
+
+def test_exclude_and_test_indirect_selection_reach_cosmos(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / SPEC,
+        old="test_behavior: after_each",
+        new="test_behavior: after_each\nexclude: [order_statuses]\ntest_indirect_selection: cautious",
+    )
+
+    dag = load_dagbag(bundle).dags["dbt__demo"]
+
+    assert "demo.order_statuses_seed" not in dag.task_ids
+    assert dag.get_task("demo.user_orders.test").indirect_selection == "cautious"
 
 
 def test_asset_uri_may_name_the_database(tmp_path: Path) -> None:
@@ -83,7 +109,8 @@ def test_select_limits_the_rendered_models(tmp_path: Path) -> None:
 def test_full_refresh_is_a_param_passed_to_every_dbt_command(dagbag: DagBag) -> None:
     dag = dagbag.dags["dbt__demo"]
     assert dag.params["full_refresh"] is False
-    assert dag.render_template_as_native_obj is True
+    # string rendering keeps cosmos and kubernetes templated values (env, flags) strings; cosmos reads "False"
+    assert dag.render_template_as_native_obj is False
     run_tasks = [t for t in dag.tasks if t.task_id.endswith("run") and t.task_id != "demo.int_orders_run"]
     assert {t.full_refresh for t in run_tasks} == {"{{ params.full_refresh }}"}
 
@@ -162,11 +189,32 @@ def test_invalid_dbt_spec_is_an_import_error_on_it(tmp_path: Path, old: str, new
     assert expected in build_error(bundle)
 
 
-def test_unknown_execution_mode_in_the_defaults_set_is_an_error(tmp_path: Path) -> None:
+def test_unknown_execution_mode_in_the_defaults_set_points_at_it(tmp_path: Path) -> None:
     bundle = copy_bundle(tmp_path)
     rewrite(bundle / "defaults/transform.yaml", old="execution_mode: local", new="execution_mode: cloud")
 
-    assert "execution_mode 'cloud' is not one of" in build_error(bundle)
+    assert "defaults/transform.yaml:6:19: execution_mode 'cloud' is not one of" in build_error(bundle)
+
+
+def test_an_unknown_operator_arg_fails_the_build_on_the_spec(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / SPEC, old="test_behavior: after_each", new="test_behavior: after_each\noperator_args: {colour: blue}"
+    )
+
+    assert (
+        "dbt__demo.airloom.yaml:14:25: operator_args ['colour'] are not arguments of any task Cosmos renders"
+        in build_error(bundle)
+    )
+
+
+def test_an_unknown_operator_arg_in_the_defaults_set_points_at_it(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(bundle / "defaults/transform.yaml", old="install_deps: false", new="colour: blue")
+
+    assert "transform.yaml:8:13: operator_args ['colour'] are not arguments of any task Cosmos renders" in build_error(
+        bundle
+    )
 
 
 def test_reserved_operator_args_in_the_defaults_set_point_at_it(tmp_path: Path) -> None:

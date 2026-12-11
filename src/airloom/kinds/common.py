@@ -153,7 +153,9 @@ def build_schedule(*, spec: DagSpecBase, path: Path) -> Any:
     return AssetOrTimeSchedule(timetable=timetable, assets=assets)
 
 
-def create_dag(*, spec: DagSpecBase, own_params: Mapping[str, Param], project: Project, path: Path) -> DAG:
+def create_dag(
+    *, spec: DagSpecBase, own_params: Mapping[str, Param], render_native: bool, project: Project, path: Path
+) -> DAG:
     """The DAG of a spec, with what every kind shares: schedule, tags, defaults and params."""
     return DAG(
         dag_id=spec.dag_id,
@@ -162,6 +164,5 @@ def create_dag(*, spec: DagSpecBase, own_params: Mapping[str, Param], project: P
         tags=build_tags(spec=spec, project=project, path=path),
         default_args=build_default_args(spec=spec, project=project, path=path),
         params=build_params(spec=spec, own=own_params, path=path),
-        # params and other templated values keep their JSON type, so a null reaches the operator as None
-        render_template_as_native_obj=True,
+        render_template_as_native_obj=render_native,
     )

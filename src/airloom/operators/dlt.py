@@ -42,7 +42,10 @@ LAST_VALUE_FUNCS = {"max": max, "min": min}
 
 
 def derive_asset_uri(*, destination: Mapping[str, Any], dataset: str, table: str) -> str:
-    return destination["asset_uri"].format(dataset=dataset, table=table)
+    template = destination["asset_uri"]
+    if "{database}" in template:
+        raise ValueError(f"Destination asset_uri {template!r} has {{database}}, which only a dbt manifest provides")
+    return template.format(dataset=dataset, table=table)
 
 
 def check_adapters(adapters: Mapping[str, Any]) -> None:

@@ -54,7 +54,8 @@ def build_load_dag(
             description="Reset the pipelines before this run: dlt's refresh mode, passed to pipeline.run",
         )
     }
-    with create_dag(spec=spec, own_params=own_params, project=project, path=path) as dag:
+    # the operator's one templated argument is refresh, which must reach dlt as None, not "None"
+    with create_dag(spec=spec, own_params=own_params, render_native=True, project=project, path=path) as dag:
         operators = {
             task.task_id: DltResourceOperator(
                 task_id=task.task_id,

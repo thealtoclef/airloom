@@ -1,4 +1,4 @@
-"""`kind: dbt` on a real metadata DB: Cosmos runs dbt on the tables dlt loaded, and each model emits its asset."""
+"""`kind: dbt` on a real metadata DB: Cosmos runs dbt on the tables dlt loaded, and each relation emits its asset."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ def test_models_build_on_loaded_tables_and_emit_their_assets(
     tasks = "select task_id, state from task_instance where dag_id = 'dbt__demo' order by 1"
     assert deployment.query_metadata(tasks) == [
         ("demo.int_orders_run", "success"),
+        ("demo.order_statuses_seed", "success"),
         ("demo.stg_orders_run", "success"),
         ("demo.stg_users_run", "success"),
         ("demo.user_orders.run", "success"),
@@ -27,12 +28,15 @@ def test_models_build_on_loaded_tables_and_emit_their_assets(
     )
     assert deployment.query_metadata(events) == [
         ("duckdb://warehouse/marts/customer_orders",),
+        ("duckdb://warehouse/marts/order_statuses",),
         ("duckdb://warehouse/marts/stg_orders",),
         ("duckdb://warehouse/marts/stg_users",),
     ]
     with duckdb.connect(str(deployment.warehouse), read_only=True) as warehouse:
         rows = warehouse.sql("select user_id, name, orders from marts.customer_orders order by 1").fetchall()
+        statuses = warehouse.sql("select status, label from marts.order_statuses order by 1").fetchall()
     assert rows == [(1, "ada", 1), (2, "bob", 0)]
+    assert statuses == [("new", "New"), ("shipped", "Shipped")]
 
 
 def test_full_refresh_param_reaches_dbt(deployment: Deployment, transformed: subprocess.CompletedProcess[str]) -> None:

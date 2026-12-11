@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from airflow.sdk import DAG, Asset
@@ -11,7 +12,7 @@ from airloom.kinds.common import find_bundle_file
 from airloom.kinds.load import LoadTask, build_load_dag, derive_pipeline_name
 from airloom.manifest import DbtRelation, derive_relation_asset_uri, load_relations
 from airloom.project import Project
-from airloom.spec import ReverseEtlSpec
+from airloom.spec import COLUMN_NAME_PATTERN, ReverseEtlSpec
 
 RELATION_SOURCE = "airloom.sources.relation:relation_source"
 
@@ -39,6 +40,13 @@ def build_reverse_etl_dag(*, spec: ReverseEtlSpec, project: Project, path: Path)
     tasks = []
     for name, model_spec in spec.models.items():
         relation = find_model(relations=relations, name=name, path=path)
+        incremental = model_spec.hints.incremental if model_spec.hints is not None else None
+        if incremental is not None and not re.fullmatch(COLUMN_NAME_PATTERN, incremental.cursor_path):
+            raise AirloomError(
+                path=path,
+                message=f"Cursor path {incremental.cursor_path!r} must be a column name to read a relation",
+                key=("models", name, "hints", "incremental", "cursor_path"),
+            )
         tasks.append(
             LoadTask(
                 task_id=name,
@@ -47,14 +55,23 @@ def build_reverse_etl_dag(*, spec: ReverseEtlSpec, project: Project, path: Path)
                 source=RELATION_SOURCE,
                 source_kwargs={
                     "warehouse": warehouse,
-                    "database": relation.database,
+                    "relation": relation.relation_name,
                     "schema": relation.schema,
                     "table": relation.alias,
                     "columns": model_spec.columns,
                     "chunk_size": spec.chunk_size,
                 },
                 table_spec=model_spec,
-                inlets=[Asset(derive_relation_asset_uri(template=spec.warehouse.asset_uri, relation=relation))],
+                inlets=[
+                    Asset(
+                        derive_relation_asset_uri(
+                            template=spec.warehouse.asset_uri,
+                            relation=relation,
+                            referenced_from=path,
+                            key=("warehouse", "asset_uri"),
+                        )
+                    )
+                ],
             )
         )
     dag, _ = build_load_dag(spec=spec, kind="reverse_etl", tasks=tasks, project=project, path=path)

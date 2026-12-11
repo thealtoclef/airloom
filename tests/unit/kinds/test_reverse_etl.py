@@ -21,7 +21,7 @@ def test_each_model_is_a_task_reading_its_relation(dagbag: DagBag) -> None:
     assert task.pipeline_name == "reverse_etl__user_orders"
     assert task.source_kwargs == {
         "warehouse": {"type": "duckdb", "config": {"credentials": "/tmp/airloom/warehouse.duckdb"}},
-        "database": "warehouse",
+        "relation": '"warehouse"."marts"."customer_orders"',
         "schema": "marts",
         "table": "customer_orders",
         "columns": ["user_id", "name", "orders"],
@@ -67,6 +67,7 @@ def test_a_reverse_etl_dag_is_a_dlt_load(dagbag: DagBag) -> None:
         ("chunk_size: 1000", "chunk_size: 0", "chunk_size: Input should be greater than 0"),
         ("cursor_path: order_id,", "cursor_path: order_id, last_value_func: median,", "last_value_func"),
         ("manifest: dbt/manifests/demo.json", "manifest: nope.json", "Manifest 'nope.json' does not exist"),
+        ("cursor_path: order_id,", "cursor_path: data.order_id,", "Cursor path 'data.order_id' must be a column name"),
     ],
 )
 def test_invalid_reverse_etl_spec_is_an_import_error_on_it(tmp_path: Path, old: str, new: str, expected: str) -> None:

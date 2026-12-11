@@ -2,6 +2,7 @@ name: demo
 version: "1.0.0"
 profile: demo
 model-paths: [models]
+seed-paths: [seeds]
 models:
   demo:
     +materialized: table

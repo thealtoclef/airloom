@@ -5,13 +5,16 @@ No `from __future__ import annotations` here: dlt inspects the resource's annota
 optional incremental argument, and a string annotation is never optional to it.
 """
 
-from collections.abc import Iterator, Mapping, Sequence
+import re
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any
 
 import dlt
 import sqlglot.expressions as sge
 from dlt.common.destination import Destination
 from dlt.extract.incremental import Incremental
+
+from airloom.spec import COLUMN_NAME_PATTERN
 
 
 def build_cursor_filter(*, incremental: Incremental[Any], cursor: sge.Column) -> sge.Expr | None:
@@ -53,17 +56,24 @@ def build_cursor_order(*, incremental: Incremental[Any], cursor: sge.Column) -> 
 
 def build_select(
     *,
-    database: str,
-    schema: str,
-    table: str,
+    relation: str,
     columns: Sequence[str] | None,
     incremental: Incremental[Any] | None,
+    dialect: str,
+    casefold: Callable[[str], str],
 ) -> sge.Select:
-    projection = [sge.column(name, quoted=True) for name in columns] if columns else [sge.Star()]
-    query = sge.select(*projection).from_(sge.table_(table, db=schema, catalog=database, quoted=True))
+    """
+    Select from `relation` as dbt renders it, with the adapter's quoting, in the warehouse's dialect.
+
+    Column names are case-folded the way the destination folds identifiers, then quoted.
+    """
+    projection = [sge.column(casefold(name), quoted=True) for name in columns] if columns else [sge.Star()]
+    query = sge.select(*projection).from_(sge.to_table(relation, dialect=dialect))
     if incremental is None:
         return query
-    cursor = sge.column(incremental.cursor_path, quoted=True)
+    if not re.fullmatch(COLUMN_NAME_PATTERN, incremental.cursor_path):
+        raise ValueError(f"Cursor path {incremental.cursor_path!r} must be a column name to read a relation")
+    cursor = sge.column(casefold(incremental.cursor_path), quoted=True)
     if (condition := build_cursor_filter(incremental=incremental, cursor=cursor)) is not None:
         query = query.where(condition)
     if (order := build_cursor_order(incremental=incremental, cursor=cursor)) is not None:
@@ -75,17 +85,18 @@ def build_select(
 def relation_source(
     *,
     warehouse: Mapping[str, Any],
-    database: str,
+    relation: str,
     schema: str,
     table: str,
     columns: Sequence[str] | None = None,
     chunk_size: int = 50_000,
 ) -> Any:
     """
-    One resource, named after the relation, yielding its rows as Arrow tables of `chunk_size` rows.
+    One resource named `table`, yielding the rows of `relation` as Arrow tables of `chunk_size` rows.
 
     `warehouse` is a dlt destination reference (`type` and `config`); its own SQL client and credentials do the
-    reading, in its own dialect. An incremental applied to the resource as a hint is pushed down as a `WHERE`.
+    reading, in its own dialect, opened on dataset `schema`. `relation` is the fully qualified name as dbt renders it
+    (`relation_name` in the manifest). An incremental applied to the resource as a hint is pushed down as a `WHERE`.
     """
     destination = Destination.from_reference(warehouse["type"], **warehouse["config"])
 
@@ -94,10 +105,18 @@ def relation_source(
         dataset = dlt.dataset(destination, schema)
         # dlt annotates the exception arguments of `SqlClientBase.__exit__` as never None
         with dataset.sql_client as client:  # ty: ignore[invalid-context-manager]
+            capabilities = client.capabilities
+            dialect = capabilities.sqlglot_dialect
+            if dialect is None:
+                raise ValueError(f"Warehouse {warehouse['type']!r} has no SQL dialect to read a relation with")
             query = build_select(
-                database=database, schema=schema, table=table, columns=columns, incremental=incremental
+                relation=relation,
+                columns=columns,
+                incremental=incremental,
+                dialect=dialect,
+                casefold=capabilities.casefold_identifier,
             )
-            with client.execute_query(query.sql(dialect=client.capabilities.sqlglot_dialect)) as cursor:
+            with client.execute_query(query.sql(dialect=dialect)) as cursor:
                 yield from cursor.iter_arrow(chunk_size=chunk_size)
 
     return read_relation

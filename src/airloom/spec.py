@@ -10,6 +10,8 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstra
 
 IMPORT_PATH_PATTERN = r"^[A-Za-z_][\w.]*:[A-Za-z_][\w.]*$"
 IDENTIFIER_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
+# a plain SQL column name, which an incremental cursor must be to be pushed down to a relation
+COLUMN_NAME_PATTERN = r"^[A-Za-z_][\w$]*$"
 
 ImportPath = Annotated[str, StringConstraints(pattern=IMPORT_PATH_PATTERN)]
 Identifier = Annotated[str, StringConstraints(pattern=IDENTIFIER_PATTERN)]
@@ -42,9 +44,6 @@ def check_template_fields(
     return template
 
 
-TableAssetUri = Annotated[
-    str, AfterValidator(lambda value: check_template_fields(value, required={"dataset", "table"}))
-]
 ModelAssetUri = Annotated[
     str,
     AfterValidator(lambda value: check_template_fields(value, required={"dataset", "table"}, optional={"database"})),
@@ -84,11 +83,15 @@ class DefaultsSet(StrictModel):
 
 
 class DestinationSpec(StrictModel):
-    """A dlt destination by name, the arguments of its factory, and the asset URI template of its tables."""
+    """
+    A dlt destination by name, the arguments of its factory, and the asset URI template of its tables.
+
+    `{database}` is filled only from a dbt manifest; a dlt load into a destination whose template has it is an error.
+    """
 
     type: str = Field(min_length=1)
     config: dict[str, Any] = Field(default_factory=dict)
-    asset_uri: TableAssetUri
+    asset_uri: ModelAssetUri
 
 
 class StagingSpec(StrictModel):
