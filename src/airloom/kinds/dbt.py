@@ -5,7 +5,7 @@ from __future__ import annotations
 import inspect
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from airflow.sdk import DAG, Asset, BaseOperator, Param
 from airflow.sdk.definitions.taskgroup import TaskGroup
@@ -22,8 +22,10 @@ from airloom.manifest import load_relations
 from airloom.project import Project
 from airloom.spec import CosmosDefaults, DbtSpec
 
+E = TypeVar("E", bound=Enum)
 
-def parse_choice[E: Enum](*, choices: type[E], value: str, path: Path, key: tuple[str, ...]) -> E:
+
+def parse_choice(*, choices: type[E], value: str, path: Path, key: tuple[str, ...]) -> E:
     try:
         return choices(value)
     except ValueError as exc:

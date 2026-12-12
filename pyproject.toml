@@ -5,7 +5,7 @@ description = "Config-as-code DAGs for Airflow 3.4+: dlt ingestion, dlt reverse 
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.12"
+requires-python = ">=3.11"
 dependencies = [
     "apache-airflow>=3.4,<3.5",
     "pydantic>=2.14.4",
@@ -46,7 +46,7 @@ testpaths = ["tests/unit"]
 
 [tool.ruff]
 line-length = 120
-target-version = "py312"
+target-version = "py311"
 
 [tool.ruff.lint]
 extend-select = ["I", "B", "C4", "UP", "SIM"]

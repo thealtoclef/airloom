@@ -1,6 +1,6 @@
 ## Project Context
 - **Purpose**: Turn YAML specs into Airflow 3.4 DAGs through a native Dag importer: dlt ingestion, dlt reverse ETL and dbt (Cosmos).
-- **Tech Stack**: Python 3.12, Airflow 3.4 (Task SDK, Dag importers, assets), pydantic, dlt, astronomer-cosmos.
+- **Tech Stack**: Python 3.11+ (Airflow 3.4's floor), Airflow 3.4 (Task SDK, Dag importers, assets), pydantic, dlt, astronomer-cosmos.
 - **Package Manager**: Use `uv` for all dependency and environment management.
 
 ## Commands You Can Use
