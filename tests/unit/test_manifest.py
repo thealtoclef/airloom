@@ -9,8 +9,7 @@ from typing import Any
 import pytest
 
 from airloom.errors import AirloomError
-from airloom.kinds.reverse_etl import find_model
-from airloom.manifest import load_relations
+from airloom.manifest import find_model, load_relations
 
 
 def build_node(*, name: str, package: str = "demo", database: str | None = "warehouse") -> dict[str, Any]:
@@ -59,4 +58,4 @@ def test_a_model_name_in_two_packages_is_ambiguous(tmp_path: Path) -> None:
     relations = load_relations(manifest_path=path, referenced_from=tmp_path / "spec.yaml", key=("manifest",))
 
     with pytest.raises(AirloomError, match=r"ambiguous in the manifest: \['model.demo.users', 'model.shared.users'\]"):
-        find_model(relations=relations, name="users", path=tmp_path / "spec.yaml")
+        find_model(relations=relations, name="users", path=tmp_path / "spec.yaml", key=("tables", "users"))

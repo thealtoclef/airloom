@@ -67,7 +67,7 @@ def test_invalid_default_args_are_errors_naming_the_defaults_set(tmp_path: Path,
 
     error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
     # the defaults set is in the project file; the error is at the value, on the inserted line
-    assert re.search(rf"airloom\.yaml:9:\d+: {re.escape(expected)}", error)
+    assert re.search(rf"airloom\.yaml:7:\d+: {re.escape(expected)}", error)
 
 
 def test_a_spec_declares_params_next_to_the_kinds_own(tmp_path: Path) -> None:

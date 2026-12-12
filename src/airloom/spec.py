@@ -1,4 +1,4 @@
-"""Strict pydantic models for the project file, its destinations and defaults sets, and DAG specs."""
+"""Strict pydantic models for the project file, its connections and defaults sets, and DAG specs."""
 
 from __future__ import annotations
 
@@ -72,22 +72,9 @@ class DestinationSpec(StrictModel):
 
 
 class NamedDestination(DestinationSpec):
-    """A destination under its alias, which dlt takes as the destination's name."""
+    """A destination under its connection's name, which dlt takes as the destination's name."""
 
     name: Identifier
-
-
-class ProjectFile(StrictModel):
-    """
-    `airloom.yaml`: the aliases specs name sources, callables and destinations by, and the defaults sets.
-
-    A destination's alias is also its dlt destination name, the config section its secrets are read from.
-    """
-
-    sources: dict[Identifier, ImportPath] = Field(default_factory=dict)
-    callables: dict[Identifier, ImportPath] = Field(default_factory=dict)
-    destinations: dict[Identifier, DestinationSpec] = Field(default_factory=dict)
-    defaults: dict[Identifier, DefaultsSet] = Field(default_factory=dict)
 
 
 class EnvSecret(StrictModel):
@@ -96,14 +83,47 @@ class EnvSecret(StrictModel):
     env: str = Field(min_length=1)
 
 
-class ConnectionSecret(StrictModel):
+class AirflowConnectionSecret(StrictModel):
     """One field of an Airflow Connection, read through the Task SDK in `execute()`."""
 
-    connection: str = Field(min_length=1)
+    airflow_connection: str = Field(min_length=1)
     field: Literal["login", "password", "host", "port", "schema"]
 
 
-SecretRef = EnvSecret | ConnectionSecret
+SecretRef = EnvSecret | AirflowConnectionSecret
+
+
+class ConnectionSpec(StrictModel):
+    """
+    A system specs read from or write to, by its dlt `type` and the `config` dlt takes for it; a spec gives it its
+    role.
+
+    A `type` that is an import path (`module:attribute`) is a dlt source, called with `config` and `secrets` as its
+    arguments. Any other `type` is a dlt destination type, built with `config` as its factory's arguments and
+    `staging` as its staging destination; its tables' asset URIs are derived from `type` and `config`, and a
+    destination that holds relations can also be read from.
+    """
+
+    type: str = Field(min_length=1)
+    config: dict[str, Any] = Field(default_factory=dict)
+    secrets: dict[Identifier, SecretRef] = Field(default_factory=dict)
+    staging: StagingSpec | None = None
+
+    @property
+    def is_source(self) -> bool:
+        return ":" in self.type
+
+
+class ProjectFile(StrictModel):
+    """
+    `airloom.yaml`: the connections and callables specs name, and the defaults sets they opt into.
+
+    A destination connection's name is also its dlt destination name, the config section its secrets are read from.
+    """
+
+    connections: dict[Identifier, ConnectionSpec] = Field(default_factory=dict)
+    callables: dict[Identifier, ImportPath] = Field(default_factory=dict)
+    defaults: dict[Identifier, DefaultsSet] = Field(default_factory=dict)
 
 
 WriteDisposition = Literal["skip", "append", "replace", "merge"]
@@ -147,8 +167,22 @@ class SourceSettings(StrictModel):
 
 
 class TableSpec(StrictModel):
+    """dlt's hints and destination adapters for one table, and the columns to read of a destination's table."""
+
     hints: TableHints | None = None
     adapters: dict[Identifier, dict[str, Any]] = Field(default_factory=dict)
+    columns: list[str] | None = Field(default=None, min_length=1)
+
+
+class RelationsArgs(StrictModel):
+    """
+    The `source_kwargs` of a connection read for its relations: dbt models by name, from a manifest pinned in the
+    bundle, or the tables of one dataset in the connection's own catalog.
+    """
+
+    manifest: str | None = Field(default=None, min_length=1)
+    dataset: Identifier | None = None
+    chunk_size: int = Field(default=50_000, gt=0)
 
 
 class ScheduleSpec(StrictModel):
@@ -178,34 +212,19 @@ class DagSpecBase(StrictModel):
     params: dict[Identifier, dict[str, Any]] = Field(default_factory=dict)
 
 
-class LoadSpecBase(DagSpecBase):
-    """What every kind that loads tables with dlt shares: where to, and how."""
+class DltSpec(DagSpecBase):
+    """Tables loaded with dlt from a source connection into a destination connection's dataset."""
 
-    source_settings: SourceSettings | None = None
-    destination: Identifier
-    dataset: Identifier
-    dlt_config: dict[DltConfigKey, DltConfigValue] = Field(default_factory=dict)
-
-
-class DltSpec(LoadSpecBase):
     kind: Literal["dlt"]
     source: Identifier
     source_kwargs: dict[str, Any] = Field(default_factory=dict)
     source_secrets: dict[Identifier, SecretRef] = Field(default_factory=dict)
+    source_settings: SourceSettings | None = None
+    destination: Identifier
+    dataset: Identifier
+    dlt_config: dict[DltConfigKey, DltConfigValue] = Field(default_factory=dict)
     tables: dict[Identifier, TableSpec] = Field(min_length=1)
     bootstrap: Identifier | None = None
-
-
-class ModelSpec(TableSpec):
-    columns: list[str] | None = Field(default=None, min_length=1)
-
-
-class ReverseEtlSpec(LoadSpecBase):
-    kind: Literal["reverse_etl"]
-    manifest: str = Field(min_length=1)
-    warehouse: Identifier
-    models: dict[Identifier, ModelSpec] = Field(min_length=1)
-    chunk_size: int = Field(default=50_000, gt=0)
 
 
 class DbtSpec(DagSpecBase):
@@ -217,7 +236,8 @@ class DbtSpec(DagSpecBase):
     profile: str = Field(min_length=1)
     target: str = Field(min_length=1)
     dbt_executable: str = Field(min_length=1)
-    warehouse: Identifier
+    # the connection dbt builds its relations in, which names their assets
+    connection: Identifier
     execution_mode: str | None = None
     operator_args: OperatorArgs = Field(default_factory=dict)
     select: list[str] = Field(default_factory=list)

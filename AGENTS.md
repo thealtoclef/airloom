@@ -11,7 +11,7 @@
 - **Type Check**: `uv run ty check`
 
 ## Design Rules
-- **Explicit, no fallbacks**: Every source, callable, defaults set and environment is referenced by name or import path in a file. No auto-discovery, no implicit defaults that change behaviour, no "try A, else B".
+- **Explicit, no fallbacks**: Every connection, callable and defaults set is referenced by name or import path in a file. No auto-discovery, no implicit defaults that change behaviour, no "try A, else B".
 - **Pure builds**: Building a DAG reads only bundle files and imports referenced code. No network, Variables, Connections, DB, env vars, clock, randomness, file writes or subprocesses. All I/O happens in `execute()`. `tests/unit/test_purity.py` enforces this.
 - **Deterministic**: The same files give the same serialized DAG.
 - **Fail loudly**: Invalid input raises `AirloomError(path=..., message=...)` naming the file at fault. The importer turns it into an import error on that file; it never raises.

@@ -9,7 +9,7 @@ profiles_yml: dbt/profiles.yml
 profile: demo
 target: dev
 dbt_executable: dbt
-warehouse: warehouse
+connection: warehouse
 test_behavior: after_each
 dbt_vars:
   lookback_days: "{{ params.lookback_days }}"

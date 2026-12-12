@@ -11,7 +11,13 @@ from airflow.sdk import DAG, Asset, BaseOperator, Param
 from airflow.sdk.definitions.taskgroup import TaskGroup
 
 from airloom.errors import AirloomError
-from airloom.kinds.common import create_dag, find_bundle_file, load_spec_defaults, merge_disjoint, resolve_warehouse
+from airloom.kinds.common import (
+    create_dag,
+    find_bundle_file,
+    load_spec_defaults,
+    merge_disjoint,
+    resolve_relation_destination,
+)
 from airloom.manifest import load_relations
 from airloom.project import Project
 from airloom.spec import CosmosDefaults, DbtSpec
@@ -53,13 +59,13 @@ def build_dbt_dag(*, spec: DbtSpec, project: Project, path: Path) -> DAG:
     defaults = load_spec_defaults(spec=spec, kind="dbt", uses=frozenset({"cosmos"}), project=project, path=path)
     cosmos = defaults.cosmos or CosmosDefaults()
     manifest_path = find_bundle_file(
-        project=project, relpath=spec.manifest, field="manifest", label="Manifest", path=path
+        project=project, relpath=spec.manifest, key=("manifest",), label="Manifest", path=path
     )
     profiles_path = find_bundle_file(
-        project=project, relpath=spec.profiles_yml, field="profiles_yml", label="Profiles file", path=path
+        project=project, relpath=spec.profiles_yml, key=("profiles_yml",), label="Profiles file", path=path
     )
     relations = load_relations(manifest_path=manifest_path, referenced_from=path, key=("manifest",))
-    _, warehouse = resolve_warehouse(project=project, name=spec.warehouse, path=path)
+    _, location = resolve_relation_destination(project=project, name=spec.connection, path=path, key=("connection",))
 
     operator_args = merge_disjoint(
         spec=spec,
@@ -153,5 +159,10 @@ def build_dbt_dag(*, spec: DbtSpec, project: Project, path: Path) -> DAG:
             if relation is None or relation.is_ephemeral:
                 continue
             for task in last_tasks(task_or_group):
-                task.outlets = [*task.outlets, Asset(warehouse.relation_uri(relation))]
+                task.outlets = [
+                    *task.outlets,
+                    Asset(
+                        location.relation_uri(database=relation.database, schema=relation.schema, table=relation.alias)
+                    ),
+                ]
     return dag

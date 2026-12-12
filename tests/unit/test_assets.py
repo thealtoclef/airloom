@@ -11,19 +11,6 @@ from dlt.common.configuration.specs import ConnectionStringCredentials
 from dlt.common.destination.reference import DestinationReference
 
 from airloom.assets import locate_destination
-from airloom.manifest import DbtRelation
-
-
-def relation(*, database: str | None, schema: str = "marts", alias: str = "orders") -> DbtRelation:
-    return DbtRelation(
-        unique_id=f"model.demo.{alias}",
-        resource_type="model",
-        name=alias,
-        database=database,
-        schema=schema,
-        alias=alias,
-        materialized="table",
-    )
 
 
 @pytest.mark.parametrize(
@@ -71,15 +58,20 @@ def test_names_are_the_ones_dlt_writes() -> None:
 def test_a_relation_in_another_catalog_is_named_by_its_own() -> None:
     location = locate_destination({"type": "bigquery", "config": {"project_id": "loader-project"}})
 
-    assert location.relation_uri(relation(database="marts-project")) == "bigquery://marts-project/marts/orders"
-    assert location.relation_uri(relation(database=None)) == "bigquery://loader-project/marts/orders"
+    assert (
+        location.relation_uri(database="marts-project", schema="marts", table="orders")
+        == "bigquery://marts-project/marts/orders"
+    )
+    assert (
+        location.relation_uri(database=None, schema="marts", table="orders") == "bigquery://loader-project/marts/orders"
+    )
 
 
-def test_relation_names_are_kept_as_dbt_writes_them_folded_as_the_warehouse_folds() -> None:
+def test_relation_names_are_kept_as_written_folded_as_the_destination_folds() -> None:
     location = locate_destination({"type": "snowflake", "config": {"credentials": "snowflake://u@acct/analytics"}})
 
     assert (
-        location.relation_uri(relation(database="analytics", alias="Orders"))
+        location.relation_uri(database="analytics", schema="marts", table="Orders")
         == "snowflake://acct/ANALYTICS/MARTS/ORDERS"
     )
 
@@ -99,7 +91,10 @@ def test_doris_tables_are_in_its_internal_catalog(monkeypatch: pytest.MonkeyPatc
 
     assert location.table_uri(dataset="crm", table="customers") == "doris://doris-fe:9030/internal/crm/customers"
     # dbt's doris adapter has one namespace level: a relation's database is its schema, not a catalog
-    assert location.relation_uri(relation(database="marts")) == "doris://doris-fe:9030/internal/marts/orders"
+    assert (
+        location.relation_uri(database="marts", schema="marts", table="orders")
+        == "doris://doris-fe:9030/internal/marts/orders"
+    )
 
 
 def test_a_sink_has_no_location() -> None:
@@ -109,8 +104,8 @@ def test_a_sink_has_no_location() -> None:
 def test_a_filesystem_holds_no_relations() -> None:
     location = locate_destination({"type": "filesystem", "config": {"bucket_url": "gs://lake"}})
 
-    with pytest.raises(ValueError, match="Destination type 'filesystem' holds files, not dbt relations"):
-        location.relation_uri(relation(database=None))
+    with pytest.raises(ValueError, match="Destination type 'filesystem' holds files, not relations"):
+        location.relation_uri(database=None, schema="marts", table="orders")
 
 
 @pytest.mark.parametrize(

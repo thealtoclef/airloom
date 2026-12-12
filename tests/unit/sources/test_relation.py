@@ -1,4 +1,4 @@
-"""`relation_source` reads a warehouse relation through dlt's dataset on its destination, pushing incremental ranges down."""
+"""`relation_source` reads a relation back out of its destination through dlt's dataset, pushing incremental ranges down."""
 
 from __future__ import annotations
 
@@ -51,14 +51,14 @@ def test_reads_the_relation_under_dbts_own_names(orders: Relation) -> None:
     assert rows.arrow().to_pylist() == [{"Amount": 1}] * 3
 
 
-def test_a_relation_missing_from_the_warehouse_is_an_error(warehouse: Path) -> None:
-    with pytest.raises(ValueError, match="Relation marts.nope is not in the warehouse 'duckdb'"):
+def test_a_relation_missing_from_the_destination_is_an_error(warehouse: Path) -> None:
+    with pytest.raises(ValueError, match="Relation marts.nope is not in destination 'duckdb'"):
         open_relation(
             destination=dlt.destinations.duckdb(str(warehouse)), database="warehouse", schema="marts", table="nope"
         )
 
 
-def test_a_relation_in_another_catalog_than_the_warehouses_is_an_error(
+def test_a_relation_in_another_catalog_than_the_destinations_is_an_error(
     warehouse: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # duckdb names no catalog in its tables; a bigquery project or a snowflake database would be returned here
@@ -66,7 +66,7 @@ def test_a_relation_in_another_catalog_than_the_warehouses_is_an_error(
 
     with pytest.raises(
         ValueError,
-        match="Relation marts_prod.marts.Orders is in 'marts_prod', but warehouse 'duckdb' reads from 'analytics'",
+        match="Relation marts_prod.marts.Orders is in 'marts_prod', but destination 'duckdb' reads from 'analytics'",
     ):
         open_relation(
             destination=dlt.destinations.duckdb(str(warehouse)), database="marts_prod", schema="marts", table="Orders"
@@ -108,7 +108,7 @@ def test_row_order_is_relative_to_the_cursor(orders: Relation, arguments: dict[s
 def test_loads_a_relation_incrementally_into_any_destination(tmp_path: Path, warehouse: Path) -> None:
     def load() -> dict[str, int]:
         source = relation_source(
-            warehouse={"name": "warehouse", "type": "duckdb", "config": {"credentials": str(warehouse)}},
+            destination={"name": "warehouse", "type": "duckdb", "config": {"credentials": str(warehouse)}},
             database="warehouse",
             schema="marts",
             table="Orders",
@@ -116,7 +116,7 @@ def test_loads_a_relation_incrementally_into_any_destination(tmp_path: Path, war
         )
         source.resources["Orders"].apply_hints(incremental={"cursor_path": "id"})
         pipeline = dlt.pipeline(
-            pipeline_name="reverse_etl__orders",
+            pipeline_name="warehouse__orders",
             pipelines_dir=tempfile.mkdtemp(dir=tmp_path),
             destination=dlt.destinations.duckdb(str(tmp_path / "apps.duckdb")),
             dataset_name="crm",
@@ -133,14 +133,14 @@ def test_loads_a_relation_incrementally_into_any_destination(tmp_path: Path, war
 
 def test_loads_the_declared_columns_without_an_incremental(tmp_path: Path, warehouse: Path) -> None:
     pipeline = dlt.pipeline(
-        pipeline_name="reverse_etl__orders",
+        pipeline_name="warehouse__orders",
         pipelines_dir=str(tmp_path / "pipelines"),
         destination=dlt.destinations.duckdb(str(tmp_path / "apps.duckdb")),
         dataset_name="crm",
     )
 
     source = relation_source(
-        warehouse={"name": "warehouse", "type": "duckdb", "config": {"credentials": str(warehouse)}},
+        destination={"name": "warehouse", "type": "duckdb", "config": {"credentials": str(warehouse)}},
         database="warehouse",
         schema="marts",
         table="Orders",

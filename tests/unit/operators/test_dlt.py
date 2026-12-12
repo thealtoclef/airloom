@@ -1,4 +1,4 @@
-"""What DltResourceOperator hands to dlt, checked without a warehouse."""
+"""What DltResourceOperator hands to dlt, checked without a destination to load into."""
 
 from __future__ import annotations
 
@@ -67,7 +67,7 @@ def test_a_sink_keeps_no_table_so_its_task_has_no_outlet() -> None:
         ({"destination": {**BIGQUERY, "project_id": "x"}}, "Extra inputs are not permitted"),
         ({"destination": {**BIGQUERY, "config": {}}}, "Destination type 'bigquery' needs its project_id"),
         ({"destination": {**BIGQUERY, "staging": {"config": {}}}}, "staging.type"),
-        ({"source_secrets": {"token": {"env": "A", "connection": "b"}}}, "Extra inputs are not permitted"),
+        ({"source_secrets": {"token": {"env": "A", "airflow_connection": "b"}}}, "Extra inputs are not permitted"),
         (
             {"source_kwargs": {"token": "x"}, "source_secrets": {"token": {"env": "TOKEN"}}},
             "Source arguments ['token'] are in both source_kwargs and source_secrets",
@@ -96,14 +96,14 @@ def test_missing_env_secret_fails_naming_it(monkeypatch: pytest.MonkeyPatch) -> 
         resolve_secret({"env": "SHOP_TOKEN"})
 
 
-def test_connection_secret_reads_one_field(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_airflow_connection_secret_reads_one_field(monkeypatch: pytest.MonkeyPatch) -> None:
     from airflow.sdk import Connection
 
     monkeypatch.setattr(Connection, "get", lambda conn_id: SimpleNamespace(password=f"{conn_id}-pw", login=None))
 
-    assert resolve_secret({"connection": "shop_api", "field": "password"}) == "shop_api-pw"
-    with pytest.raises(ValueError, match="Connection 'shop_api' has no login"):
-        resolve_secret({"connection": "shop_api", "field": "login"})
+    assert resolve_secret({"airflow_connection": "shop_api", "field": "password"}) == "shop_api-pw"
+    with pytest.raises(ValueError, match="Airflow Connection 'shop_api' has no login"):
+        resolve_secret({"airflow_connection": "shop_api", "field": "login"})
 
 
 def test_source_gets_its_settings_and_the_tables_hints(monkeypatch: pytest.MonkeyPatch) -> None:

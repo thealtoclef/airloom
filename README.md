@@ -8,7 +8,7 @@ import error on that file, and the Code tab shows the YAML you wrote.
 
 - **Specs, not templates**: a spec says what should exist (tables, schedule, destination, owner). Airflow loads it
   directly; nothing is rendered or synced.
-- **Explicit**: every source, callable, destination and defaults set is named in a file. No discovery, no
+- **Explicit**: every connection, callable and defaults set is named in a file. No discovery, no
   fallbacks, no values read from Variables or the environment while building a DAG.
 - **Deterministic**: the same commit gives the same serialized DAG on every host, so Dag versions change only on
   real changes.
@@ -17,9 +17,8 @@ import error on that file, and the Code tab shows the YAML you wrote.
 
 | Kind  | Builds |
 |-------|--------|
-| `dlt` | one `DltResourceOperator` task per table, each with its own dlt pipeline, schema and asset |
+| `dlt` | one `DltResourceOperator` task per table of a dlt source, or of a connection's relations (reverse ETL), each with its own dlt pipeline, schema and assets |
 | `dbt` | a Cosmos `DbtTaskGroup` from a manifest pinned in the bundle, each model, seed and snapshot an asset |
-| `reverse_etl` | one `DltResourceOperator` task per dbt model, read through the warehouse's dlt destination into any dlt destination |
 
 ## Quickstart
 
@@ -49,7 +48,7 @@ Keep `dag_discovery_safe_mode = True` (the default), otherwise the YAML importer
 ## A Dag bundle
 
 ```
-airloom.yaml                 # aliases of sources, callables and destinations; defaults sets
+airloom.yaml                 # connections, callables and defaults sets
 dags/<domain>/*.airloom.yaml # specs
 dbt/manifests/*.json         # pinned dbt manifests
 dbt/profiles.yml
@@ -57,20 +56,23 @@ dbt/profiles.yml
 
 ```yaml
 # airloom.yaml
-sources:                       # aliases: specs name a source, callable or destination by alias, defined once
-  shop: my_sources.shop:shop_source
-callables:
-  alert_on_failure: my_alerts:on_failure
-  alert_on_dbt_warning: my_alerts:on_dbt_warning
-
-destinations:                  # any dlt destination with its factory arguments; the alias is its dlt name
+connections:                   # every system specs read or write, named once; a spec gives it its role
+  shop:
+    type: my_sources.shop:shop_source   # an import path: a dlt source, called with config and secrets
+    config: {store: main}
+    secrets:                   # resolved on the worker when the task runs
+      api_token: {env: SHOP_API_TOKEN}   # or {airflow_connection: shop_api, field: password}
   warehouse:
-    type: bigquery
+    type: bigquery             # anything else: a dlt destination type; the name is its dlt destination name
     config: {project_id: my-project, location: EU}
     staging: {type: filesystem, config: {bucket_url: gs://my-bucket/dlt}}
   crm:
     type: postgres
     config: {credentials: postgresql://loader@crm-db:5432/crm}   # password from DESTINATION__CRM__CREDENTIALS__PASSWORD
+
+callables:
+  alert_on_failure: my_alerts:on_failure
+  alert_on_dbt_warning: my_alerts:on_dbt_warning
 
 defaults:                      # named defaults sets; a spec opts into one with `defaults: <name>`
   ingest:
@@ -102,11 +104,7 @@ defaults: ingest
 schedule:
   cron: "0 2 * * *"
   timezone: Europe/Berlin
-source: shop
-source_kwargs:
-  store: main
-source_secrets:                # resolved on the worker when the task runs
-  api_token: {env: SHOP_API_TOKEN}
+source: shop                   # its config and secrets are the source's arguments; source_kwargs add to them
 destination: warehouse         # its staging comes with it; tables are assets bigquery://my-project/shop/<table>
 dataset: shop
 tables:
@@ -134,7 +132,7 @@ profiles_yml: dbt/profiles.yml
 profile: shop
 target: production
 dbt_executable: dbt
-warehouse: warehouse           # one asset per model, where the warehouse keeps it
+connection: warehouse          # where dbt builds: one asset per model, where the connection keeps it
 select: [path:models/marts]
 test_behavior: after_each
 dbt_vars: {lookback_days: "{{ params.lookback_days }}"}
@@ -149,16 +147,17 @@ schedule:
 
 ```yaml
 # dags/shop/reverse_etl__crm.airloom.yaml
-kind: reverse_etl
+kind: dlt                      # reverse ETL is a load whose source is a connection's relations
 dag_id: reverse_etl__crm
 owner: growth
-manifest: dbt/manifests/shop.json
-warehouse: warehouse           # read through dlt's own client for the warehouse
+source: warehouse              # read through dlt's own client for it, with its credentials
+source_kwargs:
+  manifest: dbt/manifests/shop.json   # tables are dbt models by name; or dataset: <schema> for its tables
 destination: crm               # postgres://crm-db:5432/crm/crm/customers
 dataset: crm
 schedule:
   assets: [bigquery://my-project/marts/customers]
-models:                        # dbt model names; each reads its relation from the manifest
+tables:                        # each task's inlet is the model's asset
   customers:
     columns: [customer_id, email, lifetime_value, updated_at]
     hints:
@@ -193,7 +192,7 @@ use, `{scheme}://{server}/{catalog}/{schema}/{table}`: `bigquery://{project}/{da
 and `{bucket_url}/{dataset}/{table}` for files. The location is read from the destination's `config`, so it must
 name its project, host or file there; a `@dlt.destination` sink keeps no table and has no asset.
 
-Every dlt and reverse ETL DAG has a `refresh` param (`drop_sources`, `drop_resources`, `drop_data`) to reset its
+Every dlt DAG has a `refresh` param (`drop_sources`, `drop_resources`, `drop_data`) to reset its
 pipelines for one run, and every dbt DAG a `full_refresh` param that passes `--full-refresh` to dbt.
 
 ## CLI
@@ -211,7 +210,7 @@ diff of Airflow's serialized DAG. Neither needs secrets.
 
 ## Deploying
 
-Install airloom, the sources' packages and the providers your destinations need into the Airflow image; Dag
+Install airloom, the dlt sources' packages and the providers your destinations need into the Airflow image; Dag
 processors and workers must run the same image. With the official Helm chart, set the importer through the
 environment:
 

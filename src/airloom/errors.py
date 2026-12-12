@@ -25,16 +25,14 @@ class AirloomError(Exception):
         self.set_problems(path=path, problems=(Problem(message=message, key=key),))
 
     @classmethod
-    def from_validation_error(cls, *, path: Path | str, error: ValidationError) -> AirloomError:
-        """One problem per pydantic error, each at its own location."""
+    def from_validation_error(cls, *, path: Path | str, error: ValidationError, prefix: Key = ()) -> AirloomError:
+        """One problem per pydantic error, each at its own location, under `prefix` when a value was validated alone."""
         exc = cls.__new__(cls)
-        exc.set_problems(
-            path=path,
-            problems=tuple(
-                Problem(message=f"{'.'.join(str(p) for p in e['loc']) or '<root>'}: {e['msg']}", key=tuple(e["loc"]))
-                for e in error.errors(include_url=False)
-            ),
-        )
+        problems = []
+        for e in error.errors(include_url=False):
+            loc = (*prefix, *e["loc"])
+            problems.append(Problem(message=f"{'.'.join(str(p) for p in loc) or '<root>'}: {e['msg']}", key=loc))
+        exc.set_problems(path=path, problems=tuple(problems))
         return exc
 
     def set_problems(self, *, path: Path | str, problems: tuple[Problem, ...]) -> None:

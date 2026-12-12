@@ -52,9 +52,9 @@ def resolve_secret(ref: Mapping[str, Any]) -> Any:
         if ref["env"] not in os.environ:
             raise ValueError(f"Environment variable {ref['env']!r} is not set")
         return os.environ[ref["env"]]
-    value = getattr(Connection.get(ref["connection"]), ref["field"])
+    value = getattr(Connection.get(ref["airflow_connection"]), ref["field"])
     if value is None:
-        raise ValueError(f"Connection {ref['connection']!r} has no {ref['field']}")
+        raise ValueError(f"Airflow Connection {ref['airflow_connection']!r} has no {ref['field']}")
     return value
 
 

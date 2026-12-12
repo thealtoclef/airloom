@@ -1,5 +1,3 @@
-sources:
-  demo: airloom_demo.sources:demo_source
 callables:
   alert_on_failure: airloom_demo.alerts:on_failure
   alert_on_dbt_warning: airloom_demo.alerts:on_dbt_warning
@@ -22,7 +20,11 @@ defaults:
       execution_mode: local
       operator_args:
         install_deps: false
-destinations:
+connections:
+  demo:
+    type: airloom_demo.sources:demo_source
+    secrets:
+      api_token: {env: AIRLOOM_DEMO_TOKEN}
   warehouse:
     type: duckdb
     config: {credentials: /tmp/airloom/warehouse.duckdb}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import re
 from collections.abc import Hashable
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,7 +15,7 @@ from yaml.constructor import ConstructorError
 
 from airloom.assets import Location, locate_destination
 from airloom.errors import AirloomError, Key
-from airloom.spec import DefaultsSet, DestinationSpec, ProjectFile
+from airloom.spec import IMPORT_PATH_PATTERN, ConnectionSpec, DefaultsSet, DestinationSpec, ProjectFile
 
 
 class UniqueKeyLoader(yaml.SafeLoader):
@@ -60,9 +61,25 @@ def import_attribute(import_path: str) -> Any:
     return obj
 
 
+def check_connection(connection: ConnectionSpec) -> tuple[str, Key] | None:
+    """What a connection sets that its kind of type does not take, and where; None when it is consistent."""
+    if connection.is_source:
+        if not re.fullmatch(IMPORT_PATH_PATTERN, connection.type):
+            return f"Source type {connection.type!r} is not an import path (module:attribute)", ("type",)
+        if connection.staging is not None:
+            return "A dlt source has no staging; staging is a destination's", ("staging",)
+    elif connection.secrets:
+        # dlt reads a destination's secrets from its own config section, named after the connection
+        return "A dlt destination's secrets are read by dlt from its config section, not from secrets", ("secrets",)
+    return None
+
+
 @dataclass(frozen=True)
 class Project:
-    """A project file and where each of its destinations keeps its tables. Everything here comes from bundle files."""
+    """
+    A project file and where each of its destination connections keeps its tables. Everything here comes from
+    bundle files.
+    """
 
     root: Path
     path: Path
@@ -77,11 +94,16 @@ class Project:
         except ValidationError as exc:
             raise AirloomError.from_validation_error(path=path, error=exc) from exc
         locations: dict[str, Location | None] = {}
-        for name, destination in parsed.destinations.items():
+        for name, connection in parsed.connections.items():
+            if problem := check_connection(connection):
+                message, key = problem
+                raise AirloomError(path=path, message=message, key=("connections", name, *key))
+            if connection.is_source:
+                continue
             try:
-                locations[name] = locate_destination(destination.model_dump())
+                locations[name] = locate_destination(connection.model_dump(include={"type", "config"}))
             except ValueError as exc:
-                raise AirloomError(path=path, message=str(exc), key=("destinations", name)) from exc
+                raise AirloomError(path=path, message=str(exc), key=("connections", name)) from exc
         return cls(root=root, path=path, file=parsed, locations=locations)
 
     def load_defaults(self, name: str, *, referenced_from: Path) -> DefaultsSet:
@@ -93,23 +115,28 @@ class Project:
             )
         return self.file.defaults[name]
 
+    def resolve_connection(self, name: str, *, referenced_from: Path, key: Key) -> ConnectionSpec:
+        if name not in self.file.connections:
+            raise AirloomError(
+                path=referenced_from,
+                message=f"Connection {name!r} is not declared in the project file; declared: {sorted(self.file.connections)}",
+                key=key,
+            )
+        return self.file.connections[name]
+
     def resolve_destination(
         self, name: str, *, referenced_from: Path, key: Key
     ) -> tuple[DestinationSpec, Location | None]:
-        if name not in self.file.destinations:
+        """A destination connection, and where it keeps its tables (None for a sink)."""
+        connection = self.resolve_connection(name, referenced_from=referenced_from, key=key)
+        if connection.is_source:
             raise AirloomError(
                 path=referenced_from,
-                message=f"Destination {name!r} is not declared in the project file; declared: {sorted(self.file.destinations)}",
+                message=f"Connection {name!r} is a dlt source ({connection.type}), not a destination",
                 key=key,
             )
-        return self.file.destinations[name], self.locations[name]
-
-    def resolve_source(self, name: str, *, referenced_from: Path) -> str:
-        if name not in self.file.sources:
-            raise AirloomError(
-                path=referenced_from, message=f"Source {name!r} is not declared in the project file", key=("source",)
-            )
-        return self.file.sources[name]
+        destination = DestinationSpec(type=connection.type, config=connection.config, staging=connection.staging)
+        return destination, self.locations[name]
 
     def resolve_callable(self, name: str, *, referenced_from: Path, key: Key) -> Any:
         if name not in self.file.callables:

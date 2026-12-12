@@ -1,4 +1,4 @@
-"""Read the relations a dbt project builds from its pinned `manifest.json`."""
+"""Read the relations a dbt project builds from its pinned `manifest.json`, and find a model among them."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 
 from airloom.errors import AirloomError, Key
 
-# the node types dbt materializes as a relation in the warehouse
+# the node types dbt materializes as a relation on its data platform
 RELATION_TYPES = frozenset({"model", "seed", "snapshot"})
 
 
@@ -48,3 +48,17 @@ def load_relations(*, manifest_path: Path, referenced_from: Path, key: Key) -> d
         raise AirloomError(
             path=referenced_from, message=f"Cannot read the dbt manifest {manifest_path.name}: {exc!r}", key=key
         ) from exc
+
+
+def find_model(*, relations: dict[str, DbtRelation], name: str, path: Path, key: Key) -> DbtRelation:
+    """The one relation named `name`; none, several or an ephemeral one is an error at `key`."""
+    matches = [relation for relation in relations.values() if relation.name == name]
+    if not matches:
+        raise AirloomError(path=path, message=f"Model {name!r} is not in the manifest", key=key)
+    if len(matches) > 1:
+        unique_ids = sorted(relation.unique_id for relation in matches)
+        raise AirloomError(path=path, message=f"Model {name!r} is ambiguous in the manifest: {unique_ids}", key=key)
+    [relation] = matches
+    if relation.is_ephemeral:
+        raise AirloomError(path=path, message=f"Model {name!r} is ephemeral and builds no relation to read", key=key)
+    return relation

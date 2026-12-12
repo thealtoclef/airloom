@@ -1,4 +1,4 @@
-"""`kind: reverse_etl` on a real metadata DB: dbt models copied out of the warehouse, incrementally, with assets."""
+"""Reverse ETL on a real metadata DB: dbt models copied out of a connection by `kind: dlt`, incrementally, with assets."""
 
 from __future__ import annotations
 

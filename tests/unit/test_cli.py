@@ -34,7 +34,7 @@ def test_validate_reports_positioned_errors_and_fails(tmp_path: Path) -> None:
     result = validate(bundle)
 
     assert result.exit_code == 1
-    assert f"{spec}:17:12: Bootstrap table 'nope' is not declared in tables" in result.stderr
+    assert f"{spec}:15:12: Bootstrap table 'nope' is not declared in tables" in result.stderr
     assert result.stdout.endswith("2 DAGs, 1 import errors\n")
 
 
@@ -53,7 +53,7 @@ def test_schema_writes_one_schema_per_file_type(tmp_path: Path) -> None:
         "spec.schema.json",
     ]
     spec = json.loads((tmp_path / "spec.schema.json").read_text())
-    assert sorted(spec["discriminator"]["mapping"]) == ["dbt", "dlt", "reverse_etl"]
+    assert sorted(spec["discriminator"]["mapping"]) == ["dbt", "dlt"]
     project = json.loads((tmp_path / "airloom.schema.json").read_text())
     assert project["additionalProperties"] is False
     assert project["$defs"]["DefaultsSet"]["additionalProperties"] is False

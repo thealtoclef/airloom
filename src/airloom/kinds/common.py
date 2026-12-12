@@ -15,7 +15,7 @@ from airflow.sdk.definitions.param import ParamsDict
 from airflow.sdk.exceptions import AirflowTimetableInvalid, ParamValidationError
 
 from airloom.assets import Location
-from airloom.errors import AirloomError
+from airloom.errors import AirloomError, Key
 from airloom.project import Project, resolve_inside
 from airloom.spec import RESERVED_TASK_ARGS, DagSpecBase, DefaultsSet, DestinationSpec
 
@@ -40,22 +40,24 @@ def load_spec_defaults(
     return defaults
 
 
-def resolve_warehouse(*, project: Project, name: str, path: Path) -> tuple[DestinationSpec, Location]:
-    """The destination a dbt project builds its relations in, and where it keeps them."""
-    destination, location = project.resolve_destination(name, referenced_from=path, key=("warehouse",))
+def resolve_relation_destination(
+    *, project: Project, name: str, path: Path, key: Key
+) -> tuple[DestinationSpec, Location]:
+    """A destination connection that holds relations, which dbt builds in or a load reads from, and where."""
+    destination, location = project.resolve_destination(name, referenced_from=path, key=key)
     if location is None or location.relations is None:
         raise AirloomError(
             path=path,
-            message=f"Warehouse {name!r} is a {destination.type} destination, which holds no dbt relations",
-            key=("warehouse",),
+            message=f"Connection {name!r} is a {destination.type} destination, which holds no relations",
+            key=key,
         )
     return destination, location
 
 
-def find_bundle_file(*, project: Project, relpath: str, field: str, label: str, path: Path) -> Path:
-    target = resolve_inside(root=project.root, relpath=relpath, referenced_from=path, key=(field,))
+def find_bundle_file(*, project: Project, relpath: str, key: Key, label: str, path: Path) -> Path:
+    target = resolve_inside(root=project.root, relpath=relpath, referenced_from=path, key=key)
     if not target.is_file():
-        raise AirloomError(path=path, message=f"{label} {relpath!r} does not exist in the bundle", key=(field,))
+        raise AirloomError(path=path, message=f"{label} {relpath!r} does not exist in the bundle", key=key)
     return target
 
 

@@ -95,25 +95,25 @@ def test_a_relation_in_another_catalog_is_named_by_its_own(tmp_path: Path) -> No
     assert [o.uri for o in dag.get_task("demo.stg_users_run").outlets] == ["duckdb://archive/marts/stg_users"]
 
 
-def test_the_warehouse_must_be_declared(tmp_path: Path) -> None:
+def test_the_connection_must_be_declared(tmp_path: Path) -> None:
     bundle = copy_bundle(tmp_path)
-    rewrite(bundle / SPEC, old="warehouse: warehouse", new="warehouse: lake")
+    rewrite(bundle / SPEC, old="connection: warehouse", new="connection: lake")
 
-    assert "12:12: Destination 'lake' is not declared in the project file; declared: ['apps', 'warehouse']" in (
+    assert "12:13: Connection 'lake' is not declared in the project file; declared: ['apps', 'demo', 'warehouse']" in (
         build_error(bundle)
     )
 
 
-def test_a_filesystem_is_not_a_warehouse(tmp_path: Path) -> None:
+def test_a_filesystem_holds_no_relations_to_build(tmp_path: Path) -> None:
     bundle = copy_bundle(tmp_path)
     rewrite(
         bundle / "airloom.yaml",
         old="  apps:\n    type: duckdb\n    config: {credentials: /tmp/airloom/apps.duckdb}",
         new="  apps:\n    type: filesystem\n    config: {bucket_url: gs://lake}",
     )
-    rewrite(bundle / SPEC, old="warehouse: warehouse", new="warehouse: apps")
+    rewrite(bundle / SPEC, old="connection: warehouse", new="connection: apps")
 
-    assert "12:12: Warehouse 'apps' is a filesystem destination, which holds no dbt relations" in (build_error(bundle))
+    assert "12:13: Connection 'apps' is a filesystem destination, which holds no relations" in (build_error(bundle))
 
 
 def test_select_limits_the_rendered_models(tmp_path: Path) -> None:
@@ -210,7 +210,7 @@ def test_unknown_execution_mode_in_the_defaults_set_points_at_it(tmp_path: Path)
     bundle = copy_bundle(tmp_path)
     rewrite(bundle / "airloom.yaml", old="execution_mode: local", new="execution_mode: cloud")
 
-    assert "airloom.yaml:22:23: execution_mode 'cloud' is not one of" in build_error(bundle)
+    assert "airloom.yaml:20:23: execution_mode 'cloud' is not one of" in build_error(bundle)
 
 
 def test_an_unknown_operator_arg_fails_the_build_on_the_spec(tmp_path: Path) -> None:
@@ -229,7 +229,7 @@ def test_an_unknown_operator_arg_in_the_defaults_set_points_at_it(tmp_path: Path
     bundle = copy_bundle(tmp_path)
     rewrite(bundle / "airloom.yaml", old="install_deps: false", new="colour: blue")
 
-    assert "airloom.yaml:24:17: operator_args ['colour'] are not arguments of any task Cosmos renders" in build_error(
+    assert "airloom.yaml:22:17: operator_args ['colour'] are not arguments of any task Cosmos renders" in build_error(
         bundle
     )
 
@@ -238,7 +238,7 @@ def test_reserved_operator_args_in_the_defaults_set_point_at_it(tmp_path: Path) 
     bundle = copy_bundle(tmp_path)
     rewrite(bundle / "airloom.yaml", old="install_deps: false", new="emit_datasets: true")
 
-    assert "airloom.yaml:24:9: defaults.transform.cosmos.operator_args: Value error" in build_error(bundle)
+    assert "airloom.yaml:22:9: defaults.transform.cosmos.operator_args: Value error" in build_error(bundle)
 
 
 def test_dbt_rejects_a_defaults_set_with_dlt_config(tmp_path: Path) -> None:

@@ -1,16 +1,17 @@
-kind: reverse_etl
+kind: dlt
 dag_id: reverse_etl__demo
 owner: growth
 defaults: ingest
-manifest: dbt/manifests/demo.json
-warehouse: warehouse
+source: warehouse
+source_kwargs:
+  manifest: dbt/manifests/demo.json
+  chunk_size: 1000
 destination: apps
 dataset: crm
-chunk_size: 1000
 schedule:
   assets:
     - duckdb://warehouse/marts/customer_orders
-models:
+tables:
   user_orders:
     columns: [user_id, name, orders]
     hints:

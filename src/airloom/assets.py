@@ -16,8 +16,6 @@ from pathlib import PurePosixPath
 from typing import Any, Literal
 from urllib.parse import quote, urlsplit
 
-from airloom.manifest import DbtRelation
-
 
 @dataclass(frozen=True)
 class Location:
@@ -25,9 +23,9 @@ class Location:
     Where a destination keeps its tables: the URI's scheme, its server (None when the catalog is the address) and
     the catalog the destination writes to.
 
-    `relations` says how a dbt relation's `database` maps to a catalog: `database` when it names one, `own` when
-    the warehouse has a single catalog (Doris, where dbt's database is the schema), None when the destination
-    holds files rather than relations.
+    `relations` says how a relation's `database` maps to a catalog: `database` when it names one, `own` when the
+    warehouse has a single catalog (Doris, where dbt's database is the schema), None when the destination holds
+    files rather than relations.
     """
 
     destination_type: str
@@ -50,12 +48,15 @@ class Location:
             table=naming.normalize_table_identifier(table),
         )
 
-    def relation_uri(self, relation: DbtRelation) -> str:
-        """The URI of a relation dbt builds, under dbt's names; a null database is the warehouse's own catalog."""
+    def relation_uri(self, *, database: str | None, schema: str, table: str) -> str:
+        """
+        The URI of a relation in the warehouse, such as one dbt builds, under its own names; a null database is the
+        warehouse's own catalog.
+        """
         if self.relations is None:
-            raise ValueError(f"Destination type {self.destination_type!r} holds files, not dbt relations")
-        catalog = relation.database if self.relations == "database" and relation.database is not None else self.catalog
-        return self.format_uri(catalog=catalog, schema=relation.schema, table=relation.alias)
+            raise ValueError(f"Destination type {self.destination_type!r} holds files, not relations")
+        catalog = database if self.relations == "database" and database is not None else self.catalog
+        return self.format_uri(catalog=catalog, schema=schema, table=table)
 
     def format_uri(self, *, catalog: str, schema: str, table: str) -> str:
         names = [self.casefold(catalog), self.casefold(schema), self.casefold(table)]

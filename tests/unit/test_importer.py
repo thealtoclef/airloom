@@ -76,9 +76,9 @@ def test_spec_files_are_listed_only_by_airloom() -> None:
     ("mutation", "expected"),
     [
         (lambda s: s.replace("dataset: demo", "dataset: demo\nunknown_key: 1"), "unknown_key: Extra inputs"),
-        (lambda s: s.replace("destination: warehouse", "destination: lake"), "Destination 'lake' is not declared"),
+        (lambda s: s.replace("destination: warehouse", "destination: lake"), "Connection 'lake' is not declared"),
         (lambda s: s.replace("defaults: ingest", "defaults: nope"), "Defaults set 'nope' is not declared"),
-        (lambda s: s.replace("source: demo", "source: nope"), "Source 'nope' is not declared in the project file"),
+        (lambda s: s.replace("source: demo", "source: nope"), "Connection 'nope' is not declared in the project file"),
         (lambda s: s.replace("bootstrap: users", "bootstrap: nope"), "Bootstrap table 'nope'"),
         (lambda s: s + "  :\n bad", "Invalid YAML"),
         (lambda s: s.replace("dataset: demo", "dataset: demo\ndataset: shop"), "Duplicate key 'dataset'"),
@@ -109,14 +109,14 @@ def test_broken_spec_is_an_import_error_on_that_file(tmp_path: Path, mutation, e
     ("mutation", "position"),
     [
         (lambda s: s.replace("Asia/Ho_Chi_Minh", "Nope/Zone"), "7:13: Unknown timezone 'Nope/Zone'"),
-        (lambda s: s.replace("bootstrap: users", "bootstrap: nope"), "17:12: Bootstrap table 'nope'"),
+        (lambda s: s.replace("bootstrap: users", "bootstrap: nope"), "15:12: Bootstrap table 'nope'"),
         (
             lambda s: s.replace("destination: warehouse", "destination: lake"),
-            "15:14: Destination 'lake' is not declared",
+            "13:14: Connection 'lake' is not declared",
         ),
         (
             lambda s: s.replace("{primary_key: [id], write_disposition: merge}", "{write_disposition: sometimes}"),
-            "22:32: tables.orders.hints.write_disposition",
+            "20:32: tables.orders.hints.write_disposition",
         ),
     ],
 )
@@ -137,7 +137,7 @@ def test_each_validation_error_gets_its_own_line(tmp_path: Path) -> None:
     lines = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"].splitlines()
     assert [line.split(".yaml:")[1].split(": ")[0:2] for line in lines] == [
         ["1:1", "owner"],
-        ["15:10", "dataset"],
+        ["13:10", "dataset"],
     ]
 
 
@@ -159,7 +159,7 @@ def test_unsafe_discovery_also_hands_specs_to_yaml_importer() -> None:
     assert sorted(owners) == ["AirloomDagImporter", "YamlDagImporter"]
 
 
-def test_a_destination_airloom_cannot_locate_is_an_error_at_its_line_for_every_spec(tmp_path: Path) -> None:
+def test_a_connection_airloom_cannot_locate_is_an_error_at_its_line_for_every_spec(tmp_path: Path) -> None:
     bundle = copy_bundle(tmp_path)
     rewrite(
         bundle / "airloom.yaml",
@@ -175,6 +175,46 @@ def test_a_destination_airloom_cannot_locate_is_an_error_at_its_line_for_every_s
         "dags/demo/reverse_etl__demo.airloom.yaml",
     ]
     assert all(
-        "airloom.yaml:30:5: airloom has no asset URI convention for destination type 'weaviate'" in error
+        "airloom.yaml:32:5: airloom has no asset URI convention for destination type 'weaviate'" in error
         for error in errors.values()
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        (
+            "    type: airloom_demo.sources:demo_source\n",
+            "    type: airloom_demo.sources:demo_source\n    staging: {type: filesystem}\n",
+            "airloom.yaml:26:14: A dlt source has no staging; staging is a destination's",
+        ),
+        (
+            "    type: airloom_demo.sources:demo_source\n",
+            "    type: airloom_demo.sources:demo-source\n",
+            "airloom.yaml:25:11: Source type 'airloom_demo.sources:demo-source' is not an import path",
+        ),
+        (
+            "    config: {credentials: /tmp/airloom/apps.duckdb}",
+            "    config: {credentials: /tmp/airloom/apps.duckdb}\n    secrets: {password: {env: X}}",
+            "airloom.yaml:34:14: A dlt destination's secrets are read by dlt from its config section",
+        ),
+    ],
+)
+def test_a_connection_sets_only_what_its_type_takes(tmp_path: Path, old: str, new: str, expected: str) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(bundle / "airloom.yaml", old=old, new=new)
+
+    errors = load_dagbag(bundle).import_errors
+
+    assert errors
+    assert all(expected in error for error in errors.values())
+
+
+def test_a_dlt_source_holds_no_relations_to_build(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(bundle / "dags/demo/dbt__demo.airloom.yaml", old="connection: warehouse", new="connection: demo")
+
+    assert (
+        "12:13: Connection 'demo' is a dlt source (airloom_demo.sources:demo_source), not a destination"
+        in (load_dagbag(bundle).import_errors["dags/demo/dbt__demo.airloom.yaml"])
     )

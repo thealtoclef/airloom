@@ -10,8 +10,6 @@ dlt_config:
 source: demo
 source_settings:
   max_table_nesting: 0
-source_secrets:
-  api_token: {env: AIRLOOM_DEMO_TOKEN}
 destination: warehouse
 dataset: demo
 bootstrap: users
