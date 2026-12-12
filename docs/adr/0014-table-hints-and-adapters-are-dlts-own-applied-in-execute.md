@@ -34,7 +34,8 @@ tables:
 
 - `hints`: `table_name`, `write_disposition`, `primary_key`, `merge_key`, `columns`, `schema_contract`, with dlt's
   values, including dlt's dictionary forms (`{disposition: merge, strategy: scd2}`), and `incremental`, the
-  arguments of `dlt.sources.incremental` (`cursor_path`, `initial_value`, `lag`, `range_start`, ...).
+  arguments of `dlt.sources.incremental` (`cursor_path`, `initial_value`, `lag`, `range_start`, ...), passed to
+  `apply_hints` as dlt's `IncrementalArgs`. An argument the spec leaves out keeps dlt's default.
 - `adapters`: a map from adapter name to its arguments. `<name>` is applied with
   `dlt.destinations.adapters.<name>_adapter(resource, **arguments)`; a name dlt does not have is an error when the
   DAG is built.

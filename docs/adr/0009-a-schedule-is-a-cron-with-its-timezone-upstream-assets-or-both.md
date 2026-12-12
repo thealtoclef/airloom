@@ -28,7 +28,8 @@ schedule:
 ```
 
 - `cron` and `timezone` come together; `timezone` is an IANA name. airloom builds
-  `CronTriggerTimetable(cron, timezone=timezone)`.
+  `CronTriggerTimetable(cron, timezone=timezone)` and validates it as Airflow does, so Airflow's presets
+  (`@daily`, `@quarterly`) are valid and an invalid cron is an error on its line.
 - `assets` alone schedules on those assets; a run starts when all of them have been updated, Airflow's meaning of
   a list of assets.
 - Both build `AssetOrTimeSchedule`: a run on the cron, and a run when the assets are updated.

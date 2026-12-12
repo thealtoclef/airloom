@@ -78,8 +78,10 @@ models:
   `destination_callable`, is a reverse ETL target without airloom code.
 - airloom writes no SQL; the query is dlt's, in the warehouse's dialect, with literals cast to the cursor's type.
 - The warehouse must be a dlt SQL destination, and workers need pyarrow (in the `airloom[dlt]` extra).
-- A model is read from the warehouse destination's own database: a model dbt builds in another database cannot be
-  read.
+- A model is read from the catalog the warehouse destination is configured with: its BigQuery project, Snowflake
+  database or Databricks catalog. A model dbt builds in another catalog fails its task with both names, and is read
+  by a spec whose `warehouse` is configured for that catalog. A destination whose table names carry no catalog
+  (DuckDB, Postgres) reads from the database it connects to.
 - With `on_cursor_value_missing: raise`, dlt's default, the pushed-down query leaves out rows without a cursor
   value, and dlt logs a warning: SQL cannot raise on a row.
 - Each run reads the relation's columns from the warehouse's information schema once.
