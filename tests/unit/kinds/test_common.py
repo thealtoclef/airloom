@@ -55,19 +55,19 @@ def test_defaults_set_is_applied_explicitly(dagbag: DagBag) -> None:
 @pytest.mark.parametrize(
     ("default_args", "expected"),
     [
-        ("  colour: blue\n", "default_args 'colour' is not an argument of Airflow's BaseOperator"),
-        ("  task_id: x\n", "default_args 'task_id' is set by airloom"),
-        ("  execution_timeout: an hour\n", "default_args 'execution_timeout' is a duration in seconds"),
-        ("  on_success_callback: nope\n", "Callable 'nope' is not declared in the project file"),
+        ("colour: blue", "default_args 'colour' is not an argument of Airflow's BaseOperator"),
+        ("task_id: x", "default_args 'task_id' is set by airloom"),
+        ("execution_timeout: an hour", "default_args 'execution_timeout' is a duration in seconds"),
+        ("on_success_callback: nope", "Callable 'nope' is not declared in the project file"),
     ],
 )
 def test_invalid_default_args_are_errors_naming_the_defaults_set(tmp_path: Path, default_args, expected) -> None:
     bundle = copy_bundle(tmp_path)
-    defaults = bundle / "defaults/ingest.yaml"
-    defaults.write_text(defaults.read_text().replace("default_args:\n", "default_args:\n" + default_args))
+    rewrite(bundle / "airloom.yaml", old="      retries: 2\n", new=f"      {default_args}\n      retries: 2\n")
 
     error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
-    assert re.search(rf"defaults/ingest\.yaml:2:\d+: {re.escape(expected)}", error)
+    # the defaults set is in the project file; the error is at the value, on the inserted line
+    assert re.search(rf"airloom\.yaml:9:\d+: {re.escape(expected)}", error)
 
 
 def test_a_spec_declares_params_next_to_the_kinds_own(tmp_path: Path) -> None:
@@ -111,7 +111,9 @@ def test_a_kinds_own_param_cannot_be_redeclared(tmp_path: Path) -> None:
 def test_a_defaults_set_section_the_kind_does_not_use_is_an_error(tmp_path: Path) -> None:
     bundle = copy_bundle(tmp_path)
     rewrite(
-        bundle / "defaults/ingest.yaml", old="tags: [ingest]\n", new="tags: [ingest]\ncosmos: {execution_mode: local}\n"
+        bundle / "airloom.yaml",
+        old="    tags: [ingest]\n",
+        new="    tags: [ingest]\n    cosmos: {execution_mode: local}\n",
     )
 
     error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]

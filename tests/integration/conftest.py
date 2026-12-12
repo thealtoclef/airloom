@@ -59,12 +59,12 @@ def deployment(tmp_path_factory: pytest.TempPathFactory, dbt_executable: Path) -
     root = tmp_path_factory.mktemp("deployment")
     bundle = copy_bundle(root)
     warehouse = root / "warehouse.duckdb"
-    rewrite(bundle / "envs/dev.yaml", old="/tmp/airloom/warehouse.duckdb", new=str(warehouse))
-    rewrite(bundle / "envs/dev.yaml", old="/tmp/airloom/apps.duckdb", new=str(root / "apps.duckdb"))
+    rewrite(bundle / "airloom.yaml", old="/tmp/airloom/warehouse.duckdb", new=str(warehouse))
+    rewrite(bundle / "airloom.yaml", old="/tmp/airloom/apps.duckdb", new=str(root / "apps.duckdb"))
     rewrite(bundle / "dags/demo/native_dlt.yaml", old="/tmp/airloom/warehouse.duckdb", new=str(warehouse))
     # a failure should fail fast rather than wait out the defaults set's retry delay
-    rewrite(bundle / "defaults/ingest.yaml", old="retries: 2", new="retries: 0")
-    rewrite(bundle / "defaults/transform.yaml", old="retries: 1", new="retries: 0")
+    rewrite(bundle / "airloom.yaml", old="retries: 2", new="retries: 0")
+    rewrite(bundle / "airloom.yaml", old="retries: 1", new="retries: 0")
     spec = bundle / "dags/demo/dbt__demo.airloom.yaml"
     rewrite(spec, old="project_dir: /opt/dbt/demo", new=f"project_dir: {DBT_PROJECT}")
     rewrite(spec, old="dbt_executable: dbt", new=f"dbt_executable: {dbt_executable}")

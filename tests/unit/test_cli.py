@@ -50,13 +50,13 @@ def test_schema_writes_one_schema_per_file_type(tmp_path: Path) -> None:
 
     assert sorted(p.name for p in tmp_path.iterdir()) == [
         "airloom.schema.json",
-        "defaults.schema.json",
         "spec.schema.json",
     ]
     spec = json.loads((tmp_path / "spec.schema.json").read_text())
     assert sorted(spec["discriminator"]["mapping"]) == ["dbt", "dlt", "reverse_etl"]
-    defaults = json.loads((tmp_path / "defaults.schema.json").read_text())
-    assert defaults["additionalProperties"] is False
+    project = json.loads((tmp_path / "airloom.schema.json").read_text())
+    assert project["additionalProperties"] is False
+    assert project["$defs"]["DefaultsSet"]["additionalProperties"] is False
 
 
 def committed_bundle(tmp_path):
@@ -79,7 +79,7 @@ def plan(bundle):
 
 def test_plan_shows_what_a_shared_file_changes(tmp_path: Path) -> None:
     bundle = committed_bundle(tmp_path)
-    rewrite(bundle / "defaults/ingest.yaml", old="retries: 2", new="retries: 5")
+    rewrite(bundle / "airloom.yaml", old="retries: 2", new="retries: 5")
 
     result = plan(bundle)
 

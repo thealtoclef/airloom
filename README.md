@@ -49,9 +49,7 @@ Keep `dag_discovery_safe_mode = True` (the default), otherwise the YAML importer
 ## A Dag bundle
 
 ```
-airloom.yaml                 # environments, defaults sets, source and callable aliases
-defaults/ingest.yaml         # a named defaults set
-envs/production.yaml         # values for ${env.*}
+airloom.yaml                 # aliases, defaults sets and each environment's values
 dags/<domain>/*.airloom.yaml # specs
 dbt/manifests/*.json         # pinned dbt manifests
 dbt/profiles.yml
@@ -59,55 +57,53 @@ dbt/profiles.yml
 
 ```yaml
 # airloom.yaml
-environments: [production]
-defaults:
-  ingest: defaults/ingest.yaml
-  transform: defaults/transform.yaml
-sources:
+sources:                       # aliases: specs name a source or callable by alias, its path is written once
   shop: my_sources.shop:shop_source
 callables:
   alert_on_failure: my_alerts:on_failure
   alert_on_dbt_warning: my_alerts:on_dbt_warning
-```
 
-```yaml
-# defaults/ingest.yaml
-default_args:                # Airflow's BaseOperator arguments; durations in seconds
-  executor: KubernetesExecutor
-  queue: ingest
-  retries: 2
-  retry_delay: 300
-  on_failure_callback: alert_on_failure
-  executor_config: {pod_template_file: /opt/airflow/pod_templates/ingest.yaml}
-tags: [ingest]
-dlt_config:                  # dlt's own config keys, applied to each run
-  runtime.request_timeout: 120
-```
+defaults:                      # named defaults sets; a spec opts into one with `defaults: <name>`
+  ingest:
+    default_args:              # Airflow's BaseOperator arguments; durations in seconds
+      queue: ingest
+      retries: 2
+      retry_delay: 300
+      on_failure_callback: alert_on_failure
+      executor_config: {pod_template_file: /opt/airflow/pod_templates/ingest.yaml}
+    tags: [ingest]
+    dlt_config:                # dlt's own config keys, applied to each run
+      runtime.request_timeout: 120
+  transform:
+    default_args: {queue: dbt, retries: 1}
+    cosmos:                    # Cosmos's own execution mode and operator_args
+      execution_mode: kubernetes
+      operator_args:
+        image: registry.example.com/dbt:1.4.0
+        namespace: dbt
+        pod_template_file: /opt/airflow/pod_templates/dbt.yaml
 
-```yaml
-# defaults/transform.yaml
-default_args: {queue: dbt, retries: 1}
-cosmos:                      # Cosmos's own execution mode and operator_args
-  execution_mode: kubernetes
-  operator_args:
-    image: registry.example.com/dbt:1.4.0
-    namespace: dbt
-    pod_template_file: /opt/airflow/pod_templates/dbt.yaml
-```
-
-```yaml
-# envs/production.yaml
-warehouse:                     # any dlt destination, with its factory arguments
-  type: bigquery
-  config: {project_id: my-project, location: EU}
-  asset_uri: bigquery://my-project/{dataset}/{table}
-staging:
-  type: filesystem
-  config: {bucket_url: gs://my-bucket/dlt}
-crm:
-  type: postgres
-  config: {credentials: postgresql://loader@crm-db:5432/crm}
-  asset_uri: postgres://crm-db:5432/crm/{dataset}/{table}
+environments:                  # values a spec reads as ${env.<key>}; the importer is bound to one environment
+  production:
+    warehouse:                 # any dlt destination, with its factory arguments
+      type: bigquery
+      config: {project_id: my-project, location: EU}
+      staging: {type: filesystem, config: {bucket_url: gs://my-bucket/dlt}}
+      asset_uri: bigquery://my-project/{dataset}/{table}
+    crm:
+      type: postgres
+      config: {credentials: postgresql://loader@crm-db:5432/crm}
+      asset_uri: postgres://crm-db:5432/crm/{dataset}/{table}
+  stage:
+    warehouse:
+      type: bigquery
+      config: {project_id: my-project-stage, location: EU}
+      staging: {type: filesystem, config: {bucket_url: gs://my-bucket-stage/dlt}}
+      asset_uri: bigquery://my-project-stage/{dataset}/{table}
+    crm:
+      type: postgres
+      config: {credentials: postgresql://loader@crm-db-stage:5432/crm}
+      asset_uri: postgres://crm-db-stage:5432/crm/{dataset}/{table}
 ```
 
 ```yaml
@@ -124,8 +120,7 @@ source_kwargs:
   store: main
 source_secrets:                # resolved on the worker when the task runs
   api_token: {env: SHOP_API_TOKEN}
-destination: ${env.warehouse}
-staging: ${env.staging}
+destination: ${env.warehouse}   # its staging comes with it
 dataset: shop
 tables:
   users: {}

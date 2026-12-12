@@ -138,11 +138,11 @@ def test_on_warning_callback_is_resolved_from_its_alias(dagbag: DagBag) -> None:
 def test_kubernetes_execution_mode_uses_cosmos_kubernetes_operators(tmp_path: Path) -> None:
     bundle = copy_bundle(tmp_path)
     rewrite(
-        bundle / "defaults/transform.yaml",
-        old="  execution_mode: local\n  operator_args:\n    install_deps: false\n",
+        bundle / "airloom.yaml",
+        old="      execution_mode: local\n      operator_args:\n        install_deps: false\n",
         new=(
-            "  execution_mode: kubernetes\n  operator_args:\n    image: dbt:1.11\n    namespace: dbt\n"
-            "    get_logs: true\n    pod_template_file: /opt/airflow/pod_templates/dbt.yaml\n"
+            "      execution_mode: kubernetes\n      operator_args:\n        image: dbt:1.11\n        namespace: dbt\n"
+            "        get_logs: true\n        pod_template_file: /opt/airflow/pod_templates/dbt.yaml\n"
         ),
     )
 
@@ -191,9 +191,9 @@ def test_invalid_dbt_spec_is_an_import_error_on_it(tmp_path: Path, old: str, new
 
 def test_unknown_execution_mode_in_the_defaults_set_points_at_it(tmp_path: Path) -> None:
     bundle = copy_bundle(tmp_path)
-    rewrite(bundle / "defaults/transform.yaml", old="execution_mode: local", new="execution_mode: cloud")
+    rewrite(bundle / "airloom.yaml", old="execution_mode: local", new="execution_mode: cloud")
 
-    assert "defaults/transform.yaml:6:19: execution_mode 'cloud' is not one of" in build_error(bundle)
+    assert "airloom.yaml:22:23: execution_mode 'cloud' is not one of" in build_error(bundle)
 
 
 def test_an_unknown_operator_arg_fails_the_build_on_the_spec(tmp_path: Path) -> None:
@@ -210,18 +210,18 @@ def test_an_unknown_operator_arg_fails_the_build_on_the_spec(tmp_path: Path) -> 
 
 def test_an_unknown_operator_arg_in_the_defaults_set_points_at_it(tmp_path: Path) -> None:
     bundle = copy_bundle(tmp_path)
-    rewrite(bundle / "defaults/transform.yaml", old="install_deps: false", new="colour: blue")
+    rewrite(bundle / "airloom.yaml", old="install_deps: false", new="colour: blue")
 
-    assert "transform.yaml:8:13: operator_args ['colour'] are not arguments of any task Cosmos renders" in build_error(
+    assert "airloom.yaml:24:17: operator_args ['colour'] are not arguments of any task Cosmos renders" in build_error(
         bundle
     )
 
 
 def test_reserved_operator_args_in_the_defaults_set_point_at_it(tmp_path: Path) -> None:
     bundle = copy_bundle(tmp_path)
-    rewrite(bundle / "defaults/transform.yaml", old="install_deps: false", new="emit_datasets: true")
+    rewrite(bundle / "airloom.yaml", old="install_deps: false", new="emit_datasets: true")
 
-    assert "defaults/transform.yaml:8:5: cosmos.operator_args: Value error" in build_error(bundle)
+    assert "airloom.yaml:24:9: defaults.transform.cosmos.operator_args: Value error" in build_error(bundle)
 
 
 def test_dbt_rejects_a_defaults_set_with_dlt_config(tmp_path: Path) -> None:

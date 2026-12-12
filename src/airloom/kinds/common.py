@@ -89,33 +89,34 @@ def build_default_args(*, spec: DagSpecBase, project: Project, path: Path) -> di
     if spec.defaults is None:
         return default_args
     defaults = project.load_defaults(spec.defaults, referenced_from=path)
-    defaults_path = project.defaults_path(spec.defaults, referenced_from=path)
+    # a problem with a value of the defaults set is reported at it, in the project file
+    defaults_key = ("defaults", spec.defaults, "default_args")
     parameters = inspect.signature(BaseOperator.__init__).parameters
     for name, value in defaults.default_args.items():
         if name in RESERVED_TASK_ARGS:
             raise AirloomError(
-                path=defaults_path, message=f"default_args {name!r} is set by airloom", key=("default_args", name)
+                path=project.path, message=f"default_args {name!r} is set by airloom", key=(*defaults_key, name)
             )
         parameter = parameters.get(name)
         if parameter is None or parameter.kind is not inspect.Parameter.KEYWORD_ONLY:
             raise AirloomError(
-                path=defaults_path,
+                path=project.path,
                 message=f"default_args {name!r} is not an argument of Airflow's BaseOperator",
-                key=("default_args", name),
+                key=(*defaults_key, name),
             )
         annotation = str(parameter.annotation)
         if "Callback" in annotation:
             aliases = [value] if isinstance(value, str) else value
             default_args[name] = [
-                project.resolve_callable(alias, referenced_from=defaults_path, key=("default_args", name))
+                project.resolve_callable(alias, referenced_from=project.path, key=(*defaults_key, name))
                 for alias in aliases
             ]
         elif "timedelta" in annotation:
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise AirloomError(
-                    path=defaults_path,
+                    path=project.path,
                     message=f"default_args {name!r} is a duration in seconds",
-                    key=("default_args", name),
+                    key=(*defaults_key, name),
                 )
             default_args[name] = timedelta(seconds=value)
         else:

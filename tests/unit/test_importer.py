@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from airflow.dag_processing.dagbag import DagBag
 
-from tests._helpers import copy_bundle, load_dagbag
+from tests._helpers import copy_bundle, load_dagbag, rewrite
 from tests.conftest import BUNDLE
 
 
@@ -154,3 +154,13 @@ def test_unsafe_discovery_also_hands_specs_to_yaml_importer() -> None:
         if repr(item).endswith("dlt__demo.airloom.yaml")
     ]
     assert sorted(owners) == ["AirloomDagImporter", "YamlDagImporter"]
+
+
+def test_an_environment_the_project_file_does_not_declare_is_an_error(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(bundle / "airloom.yaml", old="environments:\n  dev:\n", new="environments:\n  stage:\n")
+
+    errors = load_dagbag(bundle).import_errors
+
+    assert errors
+    assert all("Environment 'dev' is not declared; declared: ['stage']" in error for error in errors.values())

@@ -31,7 +31,8 @@ def build_operator(**overrides: Any) -> DltResourceOperator:
 
 
 def test_bigquery_destination_and_filesystem_staging() -> None:
-    operator = build_operator(staging={"type": "filesystem", "config": {"bucket_url": "gs://lake/dlt"}})
+    staging = {"type": "filesystem", "config": {"bucket_url": "gs://lake/dlt"}}
+    operator = build_operator(destination={**BIGQUERY, "staging": staging})
 
     destination = operator.build_destination()
     staging = operator.build_staging()
@@ -77,7 +78,7 @@ def test_any_dlt_destination_by_name_with_its_declared_uri() -> None:
             {"destination": {**BIGQUERY, "asset_uri": "bigquery://{database}/{dataset}/{table}"}},
             "has {database}, which only a dbt manifest provides",
         ),
-        ({"staging": {"config": {}}}, "type"),
+        ({"destination": {**BIGQUERY, "staging": {"config": {}}}}, "staging.type"),
         ({"source_secrets": {"token": {"env": "A", "connection": "b"}}}, "Extra inputs are not permitted"),
         (
             {"source_kwargs": {"token": "x"}, "source_secrets": {"token": {"env": "TOKEN"}}},

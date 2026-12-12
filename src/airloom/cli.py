@@ -14,7 +14,9 @@ app = typer.Typer(no_args_is_help=True, help="Turn YAML specs into Airflow DAGs.
 
 
 ProjectFileOption = Annotated[str, typer.Option(help="The project file, relative to the bundle.")]
-EnvironmentOption = Annotated[str, typer.Option(help="The environment whose envs/<environment>.yaml to use.")]
+EnvironmentOption = Annotated[
+    str, typer.Option(help="The environment of the project file whose values ${env.*} reads.")
+]
 BundleArgument = Annotated[Path, typer.Argument(help="The Dag bundle's root directory.", exists=True, file_okay=False)]
 
 
@@ -80,16 +82,15 @@ def plan(
 def schema(
     directory: Annotated[Path, typer.Argument(help="Where to write the schema files.", file_okay=False)],
 ) -> None:
-    """Write the JSON Schemas of the project file, defaults sets and specs."""
+    """Write the JSON Schemas of the project file and the specs."""
     from airloom.build import KINDS
-    from airloom.spec import DefaultsSet, ProjectFile
+    from airloom.spec import ProjectFile
 
     models: tuple[type[BaseModel], ...] = tuple(model for model, _ in KINDS.values())
     # the union of every registered kind, built at runtime so a new kind needs no change here
     specs: Any = Annotated[Union[models], Field(discriminator="kind")]  # noqa: UP007  # ty: ignore[invalid-type-form]
     schemas = {
         "airloom.schema.json": ProjectFile.model_json_schema(),
-        "defaults.schema.json": DefaultsSet.model_json_schema(),
         "spec.schema.json": TypeAdapter(specs).json_schema(),
     }
     directory.mkdir(parents=True, exist_ok=True)

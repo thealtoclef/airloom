@@ -65,7 +65,6 @@ def build_load_dag(
                 pipeline_name=task.pipeline_name,
                 source_secrets=task.source_secrets,
                 destination=spec.destination.model_dump(),
-                staging=spec.staging.model_dump() if spec.staging is not None else None,
                 dataset_name=spec.dataset,
                 asset_uri=task.table_spec.asset_uri,
                 hints=dump_settings(task.table_spec.hints),

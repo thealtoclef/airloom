@@ -10,7 +10,7 @@ from typing import Any, Literal, get_args
 from airflow.sdk import Asset, BaseOperator, Connection
 from pydantic import TypeAdapter
 
-from airloom.spec import DestinationSpec, SecretRef, SourceSettings, StagingSpec, TableHints
+from airloom.spec import DestinationSpec, SecretRef, SourceSettings, TableHints
 
 # progress goes to stdout, which the Airflow 3 task supervisor captures into the task log
 PROGRESS_LOG_SECONDS = 30
@@ -88,7 +88,6 @@ class DltResourceOperator(BaseOperator):
         dataset_name: str,
         source_kwargs: Mapping[str, Any] | None = None,
         source_secrets: Mapping[str, Mapping[str, Any]] | None = None,
-        staging: Mapping[str, Any] | None = None,
         asset_uri: str | None = None,
         hints: Mapping[str, Any] | None = None,
         adapters: Mapping[str, Mapping[str, Any]] | None = None,
@@ -98,7 +97,6 @@ class DltResourceOperator(BaseOperator):
         **kwargs: Any,
     ) -> None:
         destination = DestinationSpec.model_validate(destination).model_dump()
-        staging = StagingSpec.model_validate(staging).model_dump() if staging is not None else None
         source_secrets = {k: v.model_dump() for k, v in SECRETS.validate_python(source_secrets or {}).items()}
         source_kwargs = dict(source_kwargs or {})
         if both := sorted(set(source_kwargs) & set(source_secrets)):
@@ -120,7 +118,6 @@ class DltResourceOperator(BaseOperator):
         self.table = table
         self.pipeline_name = pipeline_name
         self.destination = destination
-        self.staging = staging
         self.dataset_name = dataset_name
         self.source_kwargs = source_kwargs
         self.source_secrets = source_secrets
@@ -181,6 +178,7 @@ class DltResourceOperator(BaseOperator):
     def build_staging(self) -> Any:
         from dlt.common.destination import Destination
 
-        if self.staging is None:
+        staging = self.destination["staging"]
+        if staging is None:
             return None
-        return Destination.from_reference(self.staging["type"], **self.staging["config"])
+        return Destination.from_reference(staging["type"], **staging["config"])

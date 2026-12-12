@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib
 import re
 from collections.abc import Hashable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -64,56 +64,39 @@ def import_attribute(import_path: str) -> Any:
 
 @dataclass(frozen=True)
 class Project:
-    """A project bound to one environment. Everything here comes from files in the bundle."""
+    """A project file bound to one of its environments. Everything here comes from files in the bundle."""
 
     root: Path
+    path: Path
     environment: str
     file: ProjectFile
-    env_values: dict[str, Any]
-    _defaults_cache: dict[str, DefaultsSet] = field(default_factory=dict, compare=False, repr=False)
 
     @classmethod
     def load(cls, *, root: Path, project_file: str, environment: str) -> Project:
-        project_path = resolve_inside(root=root, relpath=project_file, referenced_from=root)
+        path = resolve_inside(root=root, relpath=project_file, referenced_from=root)
         try:
-            parsed = ProjectFile.model_validate(read_yaml(project_path))
+            parsed = ProjectFile.model_validate(read_yaml(path))
         except ValidationError as exc:
-            raise AirloomError.from_validation_error(path=project_path, error=exc) from exc
+            raise AirloomError.from_validation_error(path=path, error=exc) from exc
         if environment not in parsed.environments:
             raise AirloomError(
-                path=project_path,
-                message=f"Environment {environment!r} is not declared; declared: {parsed.environments}",
+                path=path,
+                message=f"Environment {environment!r} is not declared; declared: {sorted(parsed.environments)}",
+                key=("environments",),
             )
-        env_path = resolve_inside(root=root, relpath=f"envs/{environment}.yaml", referenced_from=project_path)
-        env_values = read_yaml(env_path)
-        if not isinstance(env_values, dict):
-            raise AirloomError(path=env_path, message="Must be a mapping of values")
-        return cls(root=root, environment=environment, file=parsed, env_values=env_values)
-
-    def defaults_path(self, name: str, *, referenced_from: Path) -> Path:
-        return resolve_inside(root=self.root, relpath=self.file.defaults[name], referenced_from=referenced_from)
+        return cls(root=root, path=path, environment=environment, file=parsed)
 
     def load_defaults(self, name: str, *, referenced_from: Path) -> DefaultsSet:
-        if name in self._defaults_cache:
-            return self._defaults_cache[name]
         if name not in self.file.defaults:
             raise AirloomError(
                 path=referenced_from,
-                message=(
-                    f"Defaults set {name!r} is not declared in the project file; declared: {sorted(self.file.defaults)}"
-                ),
+                message=f"Defaults set {name!r} is not declared in the project file; declared: {sorted(self.file.defaults)}",
                 key=("defaults",),
             )
-        path = self.defaults_path(name, referenced_from=referenced_from)
-        try:
-            defaults = DefaultsSet.model_validate(read_yaml(path) or {})
-        except ValidationError as exc:
-            raise AirloomError.from_validation_error(path=path, error=exc) from exc
-        self._defaults_cache[name] = defaults
-        return defaults
+        return self.file.defaults[name]
 
     def resolve_env(self, value: Any, *, referenced_from: Path, key: Key = ()) -> Any:
-        """Replace `${env.key}` references with values from `envs/<environment>.yaml` only."""
+        """Replace `${env.key}` references with the values of the project's environment."""
         if isinstance(value, dict):
             return {k: self.resolve_env(v, referenced_from=referenced_from, key=(*key, k)) for k, v in value.items()}
         if isinstance(value, list):
@@ -136,12 +119,12 @@ class Project:
         return ENV_REF.sub(substitute, value)
 
     def lookup_env(self, name: str, *, referenced_from: Path, key: Key) -> Any:
-        node: Any = self.env_values
+        node: Any = self.file.environments[self.environment]
         for part in name.split("."):
             if not isinstance(node, dict) or part not in node:
                 raise AirloomError(
                     path=referenced_from,
-                    message=f"${{env.{name}}} is not defined in envs/{self.environment}.yaml",
+                    message=f"${{env.{name}}} is not defined in environment {self.environment!r}",
                     key=key,
                 )
             node = node[part]

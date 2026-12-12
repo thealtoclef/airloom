@@ -22,15 +22,6 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-class ProjectFile(StrictModel):
-    """`airloom.yaml`: explicit registry of environments, defaults sets and import-path aliases."""
-
-    environments: list[Identifier] = Field(min_length=1)
-    defaults: dict[Identifier, str] = Field(default_factory=dict)
-    sources: dict[Identifier, ImportPath] = Field(default_factory=dict)
-    callables: dict[Identifier, ImportPath] = Field(default_factory=dict)
-
-
 def check_template_fields(
     template: str, *, required: AbstractSet[str], optional: AbstractSet[str] = frozenset()
 ) -> str:
@@ -80,6 +71,26 @@ class DefaultsSet(StrictModel):
     cosmos: CosmosDefaults | None = None
 
 
+class ProjectFile(StrictModel):
+    """
+    `airloom.yaml`: the aliases specs name sources and callables by, the defaults sets, and each environment's values.
+
+    A spec reads an environment's values as `${env.<key>}`; the importer is bound to one environment.
+    """
+
+    sources: dict[Identifier, ImportPath] = Field(default_factory=dict)
+    callables: dict[Identifier, ImportPath] = Field(default_factory=dict)
+    defaults: dict[Identifier, DefaultsSet] = Field(default_factory=dict)
+    environments: dict[Identifier, dict[str, Any]] = Field(min_length=1)
+
+
+class StagingSpec(StrictModel):
+    """A dlt staging destination by name and the arguments of its factory."""
+
+    type: str = Field(min_length=1)
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
 class DestinationSpec(StrictModel):
     """
     A dlt destination by name, the arguments of its factory, and the asset URI template of its tables.
@@ -89,14 +100,9 @@ class DestinationSpec(StrictModel):
 
     type: str = Field(min_length=1)
     config: dict[str, Any] = Field(default_factory=dict)
+    # where dlt stages files before loading them into this destination, part of how it is reached
+    staging: StagingSpec | None = None
     asset_uri: ModelAssetUri
-
-
-class StagingSpec(StrictModel):
-    """A dlt staging destination by name and the arguments of its factory."""
-
-    type: str = Field(min_length=1)
-    config: dict[str, Any] = Field(default_factory=dict)
 
 
 class EnvSecret(StrictModel):
@@ -193,7 +199,6 @@ class LoadSpecBase(DagSpecBase):
 
     source_settings: SourceSettings | None = None
     destination: DestinationSpec
-    staging: StagingSpec | None = None
     dataset: Identifier
     dlt_config: dict[DltConfigKey, DltConfigValue] = Field(default_factory=dict)
 

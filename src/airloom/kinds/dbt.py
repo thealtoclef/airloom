@@ -83,8 +83,8 @@ def build_dbt_dag(*, spec: DbtSpec, project: Project, path: Path) -> DAG:
         execution["execution_mode"] = parse_choice(
             choices=ExecutionMode,
             value=cosmos.execution_mode,
-            path=project.defaults_path(spec.defaults, referenced_from=path),
-            key=("cosmos", "execution_mode"),
+            path=project.path,
+            key=("defaults", spec.defaults, "cosmos", "execution_mode"),
         )
     if spec.test_indirect_selection is not None:
         execution["test_indirect_selection"] = parse_choice(
@@ -142,9 +142,9 @@ def build_dbt_dag(*, spec: DbtSpec, project: Project, path: Path) -> DAG:
             message = f"operator_args {unknown} are not arguments of any task Cosmos renders"
             if spec.defaults is not None and unknown[0] in cosmos.operator_args:
                 raise AirloomError(
-                    path=project.defaults_path(spec.defaults, referenced_from=path),
+                    path=project.path,
                     message=message,
-                    key=("cosmos", "operator_args", unknown[0]),
+                    key=("defaults", spec.defaults, "cosmos", "operator_args", unknown[0]),
                 )
             raise AirloomError(path=path, message=message, key=("operator_args", unknown[0]))
         for unique_id, task_or_group in group.tasks_map.items():
