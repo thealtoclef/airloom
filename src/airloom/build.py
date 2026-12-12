@@ -31,9 +31,8 @@ def build_dag(*, spec_path: Path, project: Project) -> DAG:
             path=spec_path, message=f"Unknown kind {kind!r}; known kinds: {sorted(KINDS)}", key=("kind",)
         )
     model, builder = KINDS[kind]
-    resolved = project.resolve_env(raw, referenced_from=spec_path)
     try:
-        spec = model.model_validate(resolved)
+        spec = model.model_validate(raw)
     except ValidationError as exc:
         raise AirloomError.from_validation_error(path=spec_path, error=exc) from exc
     return builder(spec=spec, project=project, path=spec_path)

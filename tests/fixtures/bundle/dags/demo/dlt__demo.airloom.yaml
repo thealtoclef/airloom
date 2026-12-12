@@ -12,7 +12,7 @@ source_settings:
   max_table_nesting: 0
 source_secrets:
   api_token: {env: AIRLOOM_DEMO_TOKEN}
-destination: ${env.warehouse}
+destination: warehouse
 dataset: demo
 bootstrap: users
 tables:

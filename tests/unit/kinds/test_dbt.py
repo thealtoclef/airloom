@@ -81,22 +81,39 @@ def test_exclude_and_test_indirect_selection_reach_cosmos(tmp_path: Path) -> Non
     assert dag.get_task("demo.user_orders.test").indirect_selection == "cautious"
 
 
-def test_asset_uri_may_name_the_database(tmp_path: Path) -> None:
+def test_a_relation_in_another_catalog_is_named_by_its_own(tmp_path: Path) -> None:
     bundle = copy_bundle(tmp_path)
-    rewrite(bundle / SPEC, old="${env.warehouse.asset_uri}", new="duckdb://{database}/{dataset}/{table}")
+    manifest = bundle / "dbt/manifests/demo.json"
+    rewrite(
+        manifest,
+        old='"database": "warehouse", "schema": "marts", "name": "stg_users"',
+        new='"database": "archive", "schema": "marts", "name": "stg_users"',
+    )
 
     dag = load_dagbag(bundle).dags["dbt__demo"]
 
-    assert [o.uri for o in dag.get_task("demo.stg_users_run").outlets] == ["duckdb://warehouse/marts/stg_users"]
+    assert [o.uri for o in dag.get_task("demo.stg_users_run").outlets] == ["duckdb://archive/marts/stg_users"]
 
 
-def test_asset_uri_must_name_dataset_and_table(tmp_path: Path) -> None:
+def test_the_warehouse_must_be_declared(tmp_path: Path) -> None:
     bundle = copy_bundle(tmp_path)
-    rewrite(bundle / SPEC, old="${env.warehouse.asset_uri}", new="duckdb://warehouse/{table}")
+    rewrite(bundle / SPEC, old="warehouse: warehouse", new="warehouse: lake")
 
-    assert "12:12: asset_uri: Value error, Template must contain the fields {dataset} and {table}" in build_error(
-        bundle
+    assert "12:12: Destination 'lake' is not declared in the project file; declared: ['apps', 'warehouse']" in (
+        build_error(bundle)
     )
+
+
+def test_a_filesystem_is_not_a_warehouse(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "airloom.yaml",
+        old="  apps:\n    type: duckdb\n    config: {credentials: /tmp/airloom/apps.duckdb}",
+        new="  apps:\n    type: filesystem\n    config: {bucket_url: gs://lake}",
+    )
+    rewrite(bundle / SPEC, old="warehouse: warehouse", new="warehouse: apps")
+
+    assert "12:12: Warehouse 'apps' is a filesystem destination, which holds no dbt relations" in (build_error(bundle))
 
 
 def test_select_limits_the_rendered_models(tmp_path: Path) -> None:

@@ -8,9 +8,9 @@ from pathlib import Path
 from airflow.sdk import DAG, Asset
 
 from airloom.errors import AirloomError
-from airloom.kinds.common import find_bundle_file
+from airloom.kinds.common import find_bundle_file, resolve_warehouse
 from airloom.kinds.load import LoadTask, build_load_dag, derive_pipeline_name
-from airloom.manifest import DbtRelation, derive_relation_asset_uri, load_relations
+from airloom.manifest import DbtRelation, load_relations
 from airloom.project import Project
 from airloom.spec import ReverseEtlSpec
 
@@ -38,7 +38,8 @@ def build_reverse_etl_dag(*, spec: ReverseEtlSpec, project: Project, path: Path)
         project=project, relpath=spec.manifest, field="manifest", label="Manifest", path=path
     )
     relations = load_relations(manifest_path=manifest_path, referenced_from=path, key=("manifest",))
-    warehouse = {"type": spec.warehouse.type, "config": spec.warehouse.config}
+    destination, location = resolve_warehouse(project=project, name=spec.warehouse, path=path)
+    warehouse = {"name": spec.warehouse, "type": destination.type, "config": destination.config}
     tasks = []
     for name, model_spec in spec.models.items():
         relation = find_model(relations=relations, name=name, path=path)
@@ -64,16 +65,7 @@ def build_reverse_etl_dag(*, spec: ReverseEtlSpec, project: Project, path: Path)
                     "chunk_size": spec.chunk_size,
                 },
                 table_spec=model_spec,
-                inlets=[
-                    Asset(
-                        derive_relation_asset_uri(
-                            template=spec.warehouse.asset_uri,
-                            relation=relation,
-                            referenced_from=path,
-                            key=("warehouse", "asset_uri"),
-                        )
-                    )
-                ],
+                inlets=[Asset(location.relation_uri(relation))],
             )
         )
     dag, _ = build_load_dag(spec=spec, kind="reverse_etl", tasks=tasks, project=project, path=path)

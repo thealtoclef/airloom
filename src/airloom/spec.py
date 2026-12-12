@@ -1,9 +1,7 @@
-"""Strict pydantic models for the project file, defaults sets, environments and DAG specs."""
+"""Strict pydantic models for the project file, its destinations and defaults sets, and DAG specs."""
 
 from __future__ import annotations
 
-import string
-from collections.abc import Set as AbstractSet
 from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -20,23 +18,6 @@ DltConfigValue = str | int | float | bool
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-def check_template_fields(
-    template: str, *, required: AbstractSet[str], optional: AbstractSet[str] = frozenset()
-) -> str:
-    fields = {name for _, name, _, _ in string.Formatter().parse(template) if name is not None}
-    if not required <= fields <= required | optional:
-        expected = " and ".join(f"{{{name}}}" for name in sorted(required))
-        extra = "".join(f", optionally {{{name}}}" for name in sorted(optional))
-        raise ValueError(f"Template must contain the fields {expected}{extra}, and no others")
-    return template
-
-
-ModelAssetUri = Annotated[
-    str,
-    AfterValidator(lambda value: check_template_fields(value, required={"dataset", "table"}, optional={"database"})),
-]
 
 
 # task arguments airloom derives from the spec, or that would detach a task from its DAG
@@ -71,19 +52,6 @@ class DefaultsSet(StrictModel):
     cosmos: CosmosDefaults | None = None
 
 
-class ProjectFile(StrictModel):
-    """
-    `airloom.yaml`: the aliases specs name sources and callables by, the defaults sets, and each environment's values.
-
-    A spec reads an environment's values as `${env.<key>}`; the importer is bound to one environment.
-    """
-
-    sources: dict[Identifier, ImportPath] = Field(default_factory=dict)
-    callables: dict[Identifier, ImportPath] = Field(default_factory=dict)
-    defaults: dict[Identifier, DefaultsSet] = Field(default_factory=dict)
-    environments: dict[Identifier, dict[str, Any]] = Field(min_length=1)
-
-
 class StagingSpec(StrictModel):
     """A dlt staging destination by name and the arguments of its factory."""
 
@@ -93,16 +61,33 @@ class StagingSpec(StrictModel):
 
 class DestinationSpec(StrictModel):
     """
-    A dlt destination by name, the arguments of its factory, and the asset URI template of its tables.
+    A dlt destination type, the arguments of its factory, and where dlt stages files before loading into it.
 
-    `{database}` is filled only from a dbt manifest; a dlt load into a destination whose template has it is an error.
+    Its tables' asset URIs are derived from `type` and `config`, so `config` names where it keeps its tables.
     """
 
     type: str = Field(min_length=1)
     config: dict[str, Any] = Field(default_factory=dict)
-    # where dlt stages files before loading them into this destination, part of how it is reached
     staging: StagingSpec | None = None
-    asset_uri: ModelAssetUri
+
+
+class NamedDestination(DestinationSpec):
+    """A destination under its alias, which dlt takes as the destination's name."""
+
+    name: Identifier
+
+
+class ProjectFile(StrictModel):
+    """
+    `airloom.yaml`: the aliases specs name sources, callables and destinations by, and the defaults sets.
+
+    A destination's alias is also its dlt destination name, the config section its secrets are read from.
+    """
+
+    sources: dict[Identifier, ImportPath] = Field(default_factory=dict)
+    callables: dict[Identifier, ImportPath] = Field(default_factory=dict)
+    destinations: dict[Identifier, DestinationSpec] = Field(default_factory=dict)
+    defaults: dict[Identifier, DefaultsSet] = Field(default_factory=dict)
 
 
 class EnvSecret(StrictModel):
@@ -162,7 +147,6 @@ class SourceSettings(StrictModel):
 
 
 class TableSpec(StrictModel):
-    asset_uri: str | None = None
     hints: TableHints | None = None
     adapters: dict[Identifier, dict[str, Any]] = Field(default_factory=dict)
 
@@ -198,7 +182,7 @@ class LoadSpecBase(DagSpecBase):
     """What every kind that loads tables with dlt shares: where to, and how."""
 
     source_settings: SourceSettings | None = None
-    destination: DestinationSpec
+    destination: Identifier
     dataset: Identifier
     dlt_config: dict[DltConfigKey, DltConfigValue] = Field(default_factory=dict)
 
@@ -219,7 +203,7 @@ class ModelSpec(TableSpec):
 class ReverseEtlSpec(LoadSpecBase):
     kind: Literal["reverse_etl"]
     manifest: str = Field(min_length=1)
-    warehouse: DestinationSpec
+    warehouse: Identifier
     models: dict[Identifier, ModelSpec] = Field(min_length=1)
     chunk_size: int = Field(default=50_000, gt=0)
 
@@ -233,7 +217,7 @@ class DbtSpec(DagSpecBase):
     profile: str = Field(min_length=1)
     target: str = Field(min_length=1)
     dbt_executable: str = Field(min_length=1)
-    asset_uri: ModelAssetUri
+    warehouse: Identifier
     execution_mode: str | None = None
     operator_args: OperatorArgs = Field(default_factory=dict)
     select: list[str] = Field(default_factory=list)

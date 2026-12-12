@@ -17,7 +17,7 @@ runner = CliRunner()
 
 
 def validate(bundle):
-    return runner.invoke(app, ["validate", str(bundle), "--project-file", "airloom.yaml", "--environment", "dev"])
+    return runner.invoke(app, ["validate", str(bundle), "--project-file", "airloom.yaml"])
 
 
 def test_validate_passes_a_valid_bundle() -> None:
@@ -38,8 +38,8 @@ def test_validate_reports_positioned_errors_and_fails(tmp_path: Path) -> None:
     assert result.stdout.endswith("2 DAGs, 1 import errors\n")
 
 
-def test_validate_needs_both_importer_kwargs() -> None:
-    result = runner.invoke(app, ["validate", str(BUNDLE), "--environment", "dev"])
+def test_validate_needs_the_project_file() -> None:
+    result = runner.invoke(app, ["validate", str(BUNDLE)])
     assert result.exit_code == 2
     assert "--project-file" in result.output
 
@@ -73,7 +73,7 @@ def committed_bundle(tmp_path):
 
 
 def plan(bundle):
-    arguments = ["plan", str(bundle), "--base", "HEAD", "--project-file", "airloom.yaml", "--environment", "dev"]
+    arguments = ["plan", str(bundle), "--base", "HEAD", "--project-file", "airloom.yaml"]
     return runner.invoke(app, arguments)
 
 

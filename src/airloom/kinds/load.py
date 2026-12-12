@@ -54,6 +54,7 @@ def build_load_dag(
             description="Reset the pipelines before this run: dlt's refresh mode, passed to pipeline.run",
         )
     }
+    destination, _ = project.resolve_destination(spec.destination, referenced_from=path, key=("destination",))
     # the operator's one templated argument is refresh, which must reach dlt as None, not "None"
     with create_dag(spec=spec, own_params=own_params, render_native=True, project=project, path=path) as dag:
         operators = {
@@ -64,9 +65,8 @@ def build_load_dag(
                 table=task.table,
                 pipeline_name=task.pipeline_name,
                 source_secrets=task.source_secrets,
-                destination=spec.destination.model_dump(),
+                destination={"name": spec.destination, **destination.model_dump()},
                 dataset_name=spec.dataset,
-                asset_uri=task.table_spec.asset_uri,
                 hints=dump_settings(task.table_spec.hints),
                 adapters=task.table_spec.adapters,
                 source_settings=dump_settings(spec.source_settings),

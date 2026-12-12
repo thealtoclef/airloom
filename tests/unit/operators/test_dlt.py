@@ -10,11 +10,7 @@ import pytest
 
 from airloom.operators.dlt import DltResourceOperator, resolve_secret
 
-BIGQUERY = {
-    "type": "bigquery",
-    "config": {"project_id": "analytics", "location": "asia-southeast1"},
-    "asset_uri": "bigquery://analytics/{dataset}/{table}",
-}
+BIGQUERY = {"name": "lake", "type": "bigquery", "config": {"project_id": "analytics", "location": "asia-southeast1"}}
 
 
 def build_operator(**overrides: Any) -> DltResourceOperator:
@@ -37,9 +33,10 @@ def test_bigquery_destination_and_filesystem_staging() -> None:
     destination = operator.build_destination()
     staging = operator.build_staging()
 
+    # the alias is dlt's destination name, the config section the destination's secrets are read from
     assert (destination.destination_name, destination.config_params) == (
-        "bigquery",
-        {"project_id": "analytics", "location": "asia-southeast1"},
+        "lake",
+        {"project_id": "analytics", "location": "asia-southeast1", "destination_name": "lake"},
     )
     assert (staging.destination_name, staging.config_params) == ("filesystem", {"bucket_url": "gs://lake/dlt"})
     assert [o.uri for o in operator.outlets] == ["bigquery://analytics/shop/orders"]
@@ -49,35 +46,26 @@ def test_no_staging_unless_declared() -> None:
     assert build_operator().build_staging() is None
 
 
-def test_any_dlt_destination_by_name_with_its_declared_uri() -> None:
+def test_the_outlet_is_named_by_where_the_destination_keeps_the_table() -> None:
     operator = build_operator(
-        destination={
-            "type": "postgres",
-            "config": {"credentials": "postgresql://loader@db:5432/lake"},
-            "asset_uri": "postgres://db:5432/lake/{dataset}/{table}",
-        }
+        destination={"name": "lake", "type": "postgres", "config": {"credentials": "postgresql://loader@db/lake"}}
     )
-    destination = operator.build_destination()
-    assert (destination.destination_name, destination.config_params) == (
-        "postgres",
-        {"credentials": "postgresql://loader@db:5432/lake"},
-    )
+
     assert [o.uri for o in operator.outlets] == ["postgres://db:5432/lake/shop/orders"]
+
+
+def test_a_sink_keeps_no_table_so_its_task_has_no_outlet() -> None:
+    sink = {"name": "crm_api", "type": "destination", "config": {"destination_callable": "crm.push"}}
+
+    assert build_operator(destination=sink).outlets == []
 
 
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
-        ({"destination": {"type": "bigquery", "config": {}}}, "asset_uri"),
-        (
-            {"destination": {**BIGQUERY, "asset_uri": "bigquery://analytics/{table}"}},
-            "Template must contain the fields {dataset} and {table}",
-        ),
+        ({"destination": {"type": "bigquery", "config": {"project_id": "x"}}}, "name"),
         ({"destination": {**BIGQUERY, "project_id": "x"}}, "Extra inputs are not permitted"),
-        (
-            {"destination": {**BIGQUERY, "asset_uri": "bigquery://{database}/{dataset}/{table}"}},
-            "has {database}, which only a dbt manifest provides",
-        ),
+        ({"destination": {**BIGQUERY, "config": {}}}, "Destination type 'bigquery' needs its project_id"),
         ({"destination": {**BIGQUERY, "staging": {"config": {}}}}, "staging.type"),
         ({"source_secrets": {"token": {"env": "A", "connection": "b"}}}, "Extra inputs are not permitted"),
         (

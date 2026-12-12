@@ -3,8 +3,8 @@ dag_id: reverse_etl__demo
 owner: growth
 defaults: ingest
 manifest: dbt/manifests/demo.json
-warehouse: ${env.warehouse}
-destination: ${env.apps}
+warehouse: warehouse
+destination: apps
 dataset: crm
 chunk_size: 1000
 schedule:

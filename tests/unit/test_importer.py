@@ -39,7 +39,7 @@ def test_importer_kwargs_arrive() -> None:
     registry = get_importer_registry("airloom-test")
     registry.warm_importers()
     [airloom] = [i for i in registry._ordered_importers if isinstance(i, AirloomDagImporter)]
-    assert (airloom.project_file, airloom.environment) == ("airloom.yaml", "dev")
+    assert airloom.project_file == "airloom.yaml"
     assert airloom.supported_extensions == [".airloom.yaml"]
 
 
@@ -76,7 +76,7 @@ def test_spec_files_are_listed_only_by_airloom() -> None:
     ("mutation", "expected"),
     [
         (lambda s: s.replace("dataset: demo", "dataset: demo\nunknown_key: 1"), "unknown_key: Extra inputs"),
-        (lambda s: s.replace("${env.warehouse}", "${env.missing}"), "${env.missing} is not defined"),
+        (lambda s: s.replace("destination: warehouse", "destination: lake"), "Destination 'lake' is not declared"),
         (lambda s: s.replace("defaults: ingest", "defaults: nope"), "Defaults set 'nope' is not declared"),
         (lambda s: s.replace("source: demo", "source: nope"), "Source 'nope' is not declared in the project file"),
         (lambda s: s.replace("bootstrap: users", "bootstrap: nope"), "Bootstrap table 'nope'"),
@@ -110,7 +110,10 @@ def test_broken_spec_is_an_import_error_on_that_file(tmp_path: Path, mutation, e
     [
         (lambda s: s.replace("Asia/Ho_Chi_Minh", "Nope/Zone"), "7:13: Unknown timezone 'Nope/Zone'"),
         (lambda s: s.replace("bootstrap: users", "bootstrap: nope"), "17:12: Bootstrap table 'nope'"),
-        (lambda s: s.replace("${env.warehouse}", "${env.missing}"), "15:14: ${env.missing} is not defined"),
+        (
+            lambda s: s.replace("destination: warehouse", "destination: lake"),
+            "15:14: Destination 'lake' is not declared",
+        ),
         (
             lambda s: s.replace("{primary_key: [id], write_disposition: merge}", "{write_disposition: sometimes}"),
             "22:32: tables.orders.hints.write_disposition",
@@ -156,11 +159,22 @@ def test_unsafe_discovery_also_hands_specs_to_yaml_importer() -> None:
     assert sorted(owners) == ["AirloomDagImporter", "YamlDagImporter"]
 
 
-def test_an_environment_the_project_file_does_not_declare_is_an_error(tmp_path: Path) -> None:
+def test_a_destination_airloom_cannot_locate_is_an_error_at_its_line_for_every_spec(tmp_path: Path) -> None:
     bundle = copy_bundle(tmp_path)
-    rewrite(bundle / "airloom.yaml", old="environments:\n  dev:\n", new="environments:\n  stage:\n")
+    rewrite(
+        bundle / "airloom.yaml",
+        old="    type: duckdb\n    config: {credentials: /tmp/airloom/apps.duckdb}",
+        new="    type: weaviate",
+    )
 
     errors = load_dagbag(bundle).import_errors
 
-    assert errors
-    assert all("Environment 'dev' is not declared; declared: ['stage']" in error for error in errors.values())
+    assert sorted(errors) == [
+        "dags/demo/dbt__demo.airloom.yaml",
+        "dags/demo/dlt__demo.airloom.yaml",
+        "dags/demo/reverse_etl__demo.airloom.yaml",
+    ]
+    assert all(
+        "airloom.yaml:30:5: airloom has no asset URI convention for destination type 'weaviate'" in error
+        for error in errors.values()
+    )

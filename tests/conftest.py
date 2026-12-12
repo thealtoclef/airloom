@@ -17,7 +17,7 @@ IMPORTER_CONFIGS = [
     {
         "classpath": "airloom.importer.AirloomDagImporter",
         "extensions": [".airloom.yaml"],
-        "kwargs": {"project_file": "airloom.yaml", "environment": "dev"},
+        "kwargs": {"project_file": "airloom.yaml"},
     },
     {"classpath": "airflow.sdk.importers.yaml_importer.YamlDagImporter"},
 ]

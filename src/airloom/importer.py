@@ -46,12 +46,11 @@ def is_spec_file(path: Path | str) -> bool:
 
 
 class AirloomDagImporter(AbstractDagImporter[AirloomDagDefinition]):
-    """Configured in `dag_importer_configs` with both kwargs; a missing one fails when Airflow loads it."""
+    """Configured in `dag_importer_configs` with its `project_file` kwarg; without it, Airflow fails to load it."""
 
-    def __init__(self, *, project_file: str, environment: str) -> None:
+    def __init__(self, *, project_file: str) -> None:
         self.supported_extensions = [SPEC_SUFFIX]
         self.project_file = project_file
-        self.environment = environment
 
     def can_handle(self, definition: DagDefinition | str | Path) -> bool:
         if isinstance(definition, FilesystemDagDefinition):
@@ -69,7 +68,7 @@ class AirloomDagImporter(AbstractDagImporter[AirloomDagDefinition]):
         result = DagImportResult(definition=definition)
         ref = repr(definition)
         try:
-            project = Project.load(root=Path(bundle.path), project_file=self.project_file, environment=self.environment)
+            project = Project.load(root=Path(bundle.path), project_file=self.project_file)
             result.dags.append(build_dag(spec_path=definition.path, project=project))
         except AirloomError as exc:
             error_type = "import" if Path(exc.path) == definition.path else "project"

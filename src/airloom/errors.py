@@ -19,7 +19,7 @@ class Problem:
 
 
 class AirloomError(Exception):
-    """A spec, project, defaults or environment file is invalid."""
+    """A spec or the project file is invalid."""
 
     def __init__(self, *, path: Path | str, message: str, key: Key | None = None) -> None:
         self.set_problems(path=path, problems=(Problem(message=message, key=key),))

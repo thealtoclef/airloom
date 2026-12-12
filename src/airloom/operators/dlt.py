@@ -10,7 +10,8 @@ from typing import Any, Literal, get_args
 from airflow.sdk import Asset, BaseOperator, Connection
 from pydantic import TypeAdapter
 
-from airloom.spec import DestinationSpec, SecretRef, SourceSettings, TableHints
+from airloom.assets import locate_destination
+from airloom.spec import NamedDestination, SecretRef, SourceSettings, TableHints
 
 # progress goes to stdout, which the Airflow 3 task supervisor captures into the task log
 PROGRESS_LOG_SECONDS = 30
@@ -39,13 +40,6 @@ def parse_refresh_mode(value: object) -> RefreshMode | None:
 SECRETS = TypeAdapter(dict[str, SecretRef])
 
 
-def derive_asset_uri(*, destination: Mapping[str, Any], dataset: str, table: str) -> str:
-    template = destination["asset_uri"]
-    if "{database}" in template:
-        raise ValueError(f"Destination asset_uri {template!r} has {{database}}, which only a dbt manifest provides")
-    return template.format(dataset=dataset, table=table)
-
-
 def check_adapters(adapters: Mapping[str, Any]) -> None:
     from dlt.destinations import adapters as dlt_adapters
 
@@ -71,8 +65,11 @@ class DltResourceOperator(BaseOperator):
     dlt evaluates the resource's parents without loading them. With a schema named after the source, a fresh
     worker would restore the newest version written by any task of that source, including other tasks' tables.
 
-    The outlet is derived in the constructor, so the operator emits its asset even where outlets cannot be
-    declared (native YAML Dags).
+    The outlet is the loaded table's asset, named by where the destination keeps it; a sink keeps no table, so its
+    task has none. It is derived in the constructor, so the operator emits its asset even where outlets cannot be declared (native YAML Dags).
+
+    `destination` is a dlt destination type and its factory's arguments under `name`, the destination name dlt
+    reads its config and secrets under.
     """
 
     ui_color = "#c6e2ff"
@@ -88,7 +85,6 @@ class DltResourceOperator(BaseOperator):
         dataset_name: str,
         source_kwargs: Mapping[str, Any] | None = None,
         source_secrets: Mapping[str, Mapping[str, Any]] | None = None,
-        asset_uri: str | None = None,
         hints: Mapping[str, Any] | None = None,
         adapters: Mapping[str, Mapping[str, Any]] | None = None,
         source_settings: Mapping[str, Any] | None = None,
@@ -96,7 +92,7 @@ class DltResourceOperator(BaseOperator):
         refresh: str | None = None,
         **kwargs: Any,
     ) -> None:
-        destination = DestinationSpec.model_validate(destination).model_dump()
+        destination = NamedDestination.model_validate(destination).model_dump()
         source_secrets = {k: v.model_dump() for k, v in SECRETS.validate_python(source_secrets or {}).items()}
         source_kwargs = dict(source_kwargs or {})
         if both := sorted(set(source_kwargs) & set(source_secrets)):
@@ -111,8 +107,10 @@ class DltResourceOperator(BaseOperator):
         if "outlets" not in kwargs:
             # a table_name hint renames the loaded table, and the asset follows it
             loaded_table = hints.get("table_name", table)
-            uri = asset_uri or derive_asset_uri(destination=destination, dataset=dataset_name, table=loaded_table)
-            kwargs["outlets"] = [Asset(uri)]
+            location = locate_destination(destination)
+            kwargs["outlets"] = (
+                [] if location is None else [Asset(location.table_uri(dataset=dataset_name, table=loaded_table))]
+            )
         super().__init__(**kwargs)
         self.source = source
         self.table = table
@@ -173,7 +171,9 @@ class DltResourceOperator(BaseOperator):
     def build_destination(self) -> Any:
         from dlt.common.destination import Destination
 
-        return Destination.from_reference(self.destination["type"], **self.destination["config"])
+        return Destination.from_reference(
+            self.destination["type"], destination_name=self.destination["name"], **self.destination["config"]
+        )
 
     def build_staging(self) -> Any:
         from dlt.common.destination import Destination

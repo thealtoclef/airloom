@@ -9,7 +9,7 @@ tasks:
       source_secrets: {api_token: {env: AIRLOOM_DEMO_TOKEN}}
       pipeline_name: demo__native_orders
       destination:
+        name: warehouse
         type: duckdb
         config: {credentials: /tmp/airloom/warehouse.duckdb}
-        asset_uri: duckdb://warehouse/{dataset}/{table}
       dataset_name: demo

@@ -108,7 +108,7 @@ def test_row_order_is_relative_to_the_cursor(orders: Relation, arguments: dict[s
 def test_loads_a_relation_incrementally_into_any_destination(tmp_path: Path, warehouse: Path) -> None:
     def load() -> dict[str, int]:
         source = relation_source(
-            warehouse={"type": "duckdb", "config": {"credentials": str(warehouse)}},
+            warehouse={"name": "warehouse", "type": "duckdb", "config": {"credentials": str(warehouse)}},
             database="warehouse",
             schema="marts",
             table="Orders",
@@ -140,7 +140,7 @@ def test_loads_the_declared_columns_without_an_incremental(tmp_path: Path, wareh
     )
 
     source = relation_source(
-        warehouse={"type": "duckdb", "config": {"credentials": str(warehouse)}},
+        warehouse={"name": "warehouse", "type": "duckdb", "config": {"credentials": str(warehouse)}},
         database="warehouse",
         schema="marts",
         table="Orders",

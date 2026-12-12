@@ -48,13 +48,3 @@ def load_relations(*, manifest_path: Path, referenced_from: Path, key: Key) -> d
         raise AirloomError(
             path=referenced_from, message=f"Cannot read the dbt manifest {manifest_path.name}: {exc!r}", key=key
         ) from exc
-
-
-def derive_relation_asset_uri(*, template: str, relation: DbtRelation, referenced_from: Path, key: Key) -> str:
-    if relation.database is None and "{database}" in template:
-        raise AirloomError(
-            path=referenced_from,
-            message=f"Relation {relation.unique_id!r} has no database in the manifest, which {template!r} needs",
-            key=key,
-        )
-    return template.format(database=relation.database, dataset=relation.schema, table=relation.alias)

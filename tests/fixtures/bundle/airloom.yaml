@@ -22,13 +22,10 @@ defaults:
       execution_mode: local
       operator_args:
         install_deps: false
-environments:
-  dev:
-    warehouse:
-      type: duckdb
-      config: {credentials: /tmp/airloom/warehouse.duckdb}
-      asset_uri: duckdb://warehouse/{dataset}/{table}
-    apps:
-      type: duckdb
-      config: {credentials: /tmp/airloom/apps.duckdb}
-      asset_uri: duckdb://apps/{dataset}/{table}
+destinations:
+  warehouse:
+    type: duckdb
+    config: {credentials: /tmp/airloom/warehouse.duckdb}
+  apps:
+    type: duckdb
+    config: {credentials: /tmp/airloom/apps.duckdb}

@@ -14,9 +14,10 @@ from airflow.sdk.definitions._internal.types import NOTSET
 from airflow.sdk.definitions.param import ParamsDict
 from airflow.sdk.exceptions import AirflowTimetableInvalid, ParamValidationError
 
+from airloom.assets import Location
 from airloom.errors import AirloomError
 from airloom.project import Project, resolve_inside
-from airloom.spec import RESERVED_TASK_ARGS, DagSpecBase, DefaultsSet
+from airloom.spec import RESERVED_TASK_ARGS, DagSpecBase, DefaultsSet, DestinationSpec
 
 # defaults set sections that configure one engine, each used only by the kinds that run it
 ENGINE_SECTIONS = ("dlt_config", "cosmos")
@@ -37,6 +38,18 @@ def load_spec_defaults(
                 key=("defaults",),
             )
     return defaults
+
+
+def resolve_warehouse(*, project: Project, name: str, path: Path) -> tuple[DestinationSpec, Location]:
+    """The destination a dbt project builds its relations in, and where it keeps them."""
+    destination, location = project.resolve_destination(name, referenced_from=path, key=("warehouse",))
+    if location is None or location.relations is None:
+        raise AirloomError(
+            path=path,
+            message=f"Warehouse {name!r} is a {destination.type} destination, which holds no dbt relations",
+            key=("warehouse",),
+        )
+    return destination, location
 
 
 def find_bundle_file(*, project: Project, relpath: str, field: str, label: str, path: Path) -> Path:

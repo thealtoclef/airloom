@@ -11,8 +11,8 @@ from airflow.sdk import DAG, Asset, BaseOperator, Param
 from airflow.sdk.definitions.taskgroup import TaskGroup
 
 from airloom.errors import AirloomError
-from airloom.kinds.common import create_dag, find_bundle_file, load_spec_defaults, merge_disjoint
-from airloom.manifest import derive_relation_asset_uri, load_relations
+from airloom.kinds.common import create_dag, find_bundle_file, load_spec_defaults, merge_disjoint, resolve_warehouse
+from airloom.manifest import load_relations
 from airloom.project import Project
 from airloom.spec import CosmosDefaults, DbtSpec
 
@@ -59,6 +59,7 @@ def build_dbt_dag(*, spec: DbtSpec, project: Project, path: Path) -> DAG:
         project=project, relpath=spec.profiles_yml, field="profiles_yml", label="Profiles file", path=path
     )
     relations = load_relations(manifest_path=manifest_path, referenced_from=path, key=("manifest",))
+    _, warehouse = resolve_warehouse(project=project, name=spec.warehouse, path=path)
 
     operator_args = merge_disjoint(
         spec=spec,
@@ -151,9 +152,6 @@ def build_dbt_dag(*, spec: DbtSpec, project: Project, path: Path) -> DAG:
             relation = relations.get(unique_id)
             if relation is None or relation.is_ephemeral:
                 continue
-            uri = derive_relation_asset_uri(
-                template=spec.asset_uri, relation=relation, referenced_from=path, key=("asset_uri",)
-            )
             for task in last_tasks(task_or_group):
-                task.outlets = [*task.outlets, Asset(uri)]
+                task.outlets = [*task.outlets, Asset(warehouse.relation_uri(relation))]
     return dag

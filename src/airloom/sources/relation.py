@@ -81,11 +81,13 @@ def relation_source(
     `database` is the relation's catalog as dbt names it (None where the adapter has none), checked against the
     warehouse's.
 
-    `warehouse` is a dlt destination reference (`type` and `config`); dlt's dataset reads the relation through it,
+    `warehouse` is a dlt destination reference (`name`, `type` and `config`); dlt's dataset reads the relation through it,
     with its credentials and in its SQL dialect. An incremental applied to the resource as a hint is pushed down as
     a `WHERE` on its cursor, which must be a column of the relation.
     """
-    destination = Destination.from_reference(warehouse["type"], **warehouse["config"])
+    destination = Destination.from_reference(
+        warehouse["type"], destination_name=warehouse["name"], **warehouse["config"]
+    )
 
     @dlt.resource(name=table)
     def read_relation(incremental: Incremental[Any] | None = None) -> Iterator[Any]:

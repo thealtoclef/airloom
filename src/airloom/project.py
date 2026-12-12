@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import re
 from collections.abc import Hashable
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,10 +12,9 @@ import yaml
 from pydantic import ValidationError
 from yaml.constructor import ConstructorError
 
+from airloom.assets import Location, locate_destination
 from airloom.errors import AirloomError, Key
-from airloom.spec import DefaultsSet, ProjectFile
-
-ENV_REF = re.compile(r"\$\{env\.([A-Za-z_][A-Za-z0-9_.]*)\}")
+from airloom.spec import DefaultsSet, DestinationSpec, ProjectFile
 
 
 class UniqueKeyLoader(yaml.SafeLoader):
@@ -64,27 +62,27 @@ def import_attribute(import_path: str) -> Any:
 
 @dataclass(frozen=True)
 class Project:
-    """A project file bound to one of its environments. Everything here comes from files in the bundle."""
+    """A project file and where each of its destinations keeps its tables. Everything here comes from bundle files."""
 
     root: Path
     path: Path
-    environment: str
     file: ProjectFile
+    locations: dict[str, Location | None]
 
     @classmethod
-    def load(cls, *, root: Path, project_file: str, environment: str) -> Project:
+    def load(cls, *, root: Path, project_file: str) -> Project:
         path = resolve_inside(root=root, relpath=project_file, referenced_from=root)
         try:
             parsed = ProjectFile.model_validate(read_yaml(path))
         except ValidationError as exc:
             raise AirloomError.from_validation_error(path=path, error=exc) from exc
-        if environment not in parsed.environments:
-            raise AirloomError(
-                path=path,
-                message=f"Environment {environment!r} is not declared; declared: {sorted(parsed.environments)}",
-                key=("environments",),
-            )
-        return cls(root=root, path=path, environment=environment, file=parsed)
+        locations: dict[str, Location | None] = {}
+        for name, destination in parsed.destinations.items():
+            try:
+                locations[name] = locate_destination(destination.model_dump())
+            except ValueError as exc:
+                raise AirloomError(path=path, message=str(exc), key=("destinations", name)) from exc
+        return cls(root=root, path=path, file=parsed, locations=locations)
 
     def load_defaults(self, name: str, *, referenced_from: Path) -> DefaultsSet:
         if name not in self.file.defaults:
@@ -95,40 +93,16 @@ class Project:
             )
         return self.file.defaults[name]
 
-    def resolve_env(self, value: Any, *, referenced_from: Path, key: Key = ()) -> Any:
-        """Replace `${env.key}` references with the values of the project's environment."""
-        if isinstance(value, dict):
-            return {k: self.resolve_env(v, referenced_from=referenced_from, key=(*key, k)) for k, v in value.items()}
-        if isinstance(value, list):
-            return [self.resolve_env(v, referenced_from=referenced_from, key=(*key, i)) for i, v in enumerate(value)]
-        if not isinstance(value, str):
-            return value
-        if whole := ENV_REF.fullmatch(value):
-            return self.lookup_env(whole.group(1), referenced_from=referenced_from, key=key)
-
-        def substitute(match: re.Match[str]) -> str:
-            resolved = self.lookup_env(match.group(1), referenced_from=referenced_from, key=key)
-            if isinstance(resolved, (dict, list)):
-                raise AirloomError(
-                    path=referenced_from,
-                    message=f"${{env.{match.group(1)}}} is not a scalar and cannot be embedded in a string",
-                    key=key,
-                )
-            return str(resolved)
-
-        return ENV_REF.sub(substitute, value)
-
-    def lookup_env(self, name: str, *, referenced_from: Path, key: Key) -> Any:
-        node: Any = self.file.environments[self.environment]
-        for part in name.split("."):
-            if not isinstance(node, dict) or part not in node:
-                raise AirloomError(
-                    path=referenced_from,
-                    message=f"${{env.{name}}} is not defined in environment {self.environment!r}",
-                    key=key,
-                )
-            node = node[part]
-        return node
+    def resolve_destination(
+        self, name: str, *, referenced_from: Path, key: Key
+    ) -> tuple[DestinationSpec, Location | None]:
+        if name not in self.file.destinations:
+            raise AirloomError(
+                path=referenced_from,
+                message=f"Destination {name!r} is not declared in the project file; declared: {sorted(self.file.destinations)}",
+                key=key,
+            )
+        return self.file.destinations[name], self.locations[name]
 
     def resolve_source(self, name: str, *, referenced_from: Path) -> str:
         if name not in self.file.sources:
