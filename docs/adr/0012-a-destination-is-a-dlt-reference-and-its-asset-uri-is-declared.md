@@ -19,18 +19,16 @@ Deriving a URI in code therefore needs code per destination.
 
 ## Decision
 
-**A destination is a dlt destination name, the arguments of its factory, and an asset URI template; staging is a
-dlt destination name and its arguments:**
+**A destination is a dlt destination name, the arguments of its factory, its optional staging (a dlt destination
+name and its arguments), and an asset URI template:**
 
 ```yaml
-# envs/production.yaml
+# airloom.yaml, under environments.production
 warehouse:
   type: bigquery
   config: {project_id: my-project, location: EU}
+  staging: {type: filesystem, config: {bucket_url: gs://my-bucket/dlt}}
   asset_uri: bigquery://my-project/{dataset}/{table}
-staging:
-  type: filesystem
-  config: {bucket_url: gs://my-bucket/dlt}
 ```
 
 - `execute()` builds both with `Destination.from_reference(type, **config)`; airloom has no destination-specific

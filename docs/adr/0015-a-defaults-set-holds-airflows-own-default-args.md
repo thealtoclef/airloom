@@ -20,6 +20,7 @@ applies shared ones through a DAG's `default_args`.
 `default_args`:**
 
 ```yaml
+# airloom.yaml, under defaults.ingest
 default_args:
   executor: KubernetesExecutor
   queue: ingest
@@ -33,7 +34,8 @@ default_args:
 tags: [ingest]
 ```
 
-- A name must be a parameter of the Task SDK's `BaseOperator`; anything else is an error naming the file.
+- A name must be a parameter of the Task SDK's `BaseOperator`; anything else is an error at its line in
+  `airloom.yaml`.
 - Arguments typed as a duration (`retry_delay`, `max_retry_delay`, `execution_timeout`) take seconds.
 - Callback arguments (`on_*_callback`) take a callable alias or a list of aliases from `airloom.yaml`.
 - Arguments airloom sets itself are errors: `task_id`, `owner` (from the spec), `outlets`, `inlets`, `params`,
@@ -46,6 +48,6 @@ tags: [ingest]
 
 - Any task argument Airflow supports, now or later, can be set without an airloom change, under the name Airflow
   documents.
-- Moving a group of DAGs to another executor or queue is a one-file change, and cluster policies see ordinary task
-  arguments.
+- Moving a group of DAGs to another executor or queue is one change to their defaults set, and cluster policies see
+  ordinary task arguments.
 - A Python-only value (a `V1Pod` object in `pod_override`) cannot be written; a pod template file covers it.

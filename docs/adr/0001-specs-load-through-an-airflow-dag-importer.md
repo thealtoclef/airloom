@@ -39,5 +39,5 @@ each definition an importer lists by the definition's own `suffix` property.
   it fails in CI.
 - Workers parse specs too, so every build must be cheap and identical on every host.
 - Airflow decides whether to re-parse a file by its own modification time. A change only to a shared file
-  (`airloom.yaml`, `envs/`, `defaults/`, a manifest) reaches its specs with the next bundle version, which a git
+  (`airloom.yaml`, a manifest) reaches its specs with the next bundle version, which a git
   bundle creates on every commit, or the next periodic re-parse.

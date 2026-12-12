@@ -26,5 +26,6 @@ no subprocesses. All I/O happens in operators' `execute()`.
 ## Consequences
 
 - The same commit gives the same serialized DAG on every host.
-- Values that differ per deployment come from `envs/<environment>.yaml`, never from the process environment.
+- Values that differ per deployment come from the environment's values in `airloom.yaml`, never from the process
+  environment.
 - Source modules must import without side effects.

@@ -23,7 +23,7 @@ A full refresh is, like a dlt refresh, a one-off decision for one run.
 shared by many DAGs:**
 
 ```yaml
-# defaults/transform.yaml
+# airloom.yaml, under defaults.transform
 default_args: {executor: CeleryExecutor, queue: dbt, retries: 1}
 cosmos:
   execution_mode: kubernetes
