@@ -13,8 +13,7 @@ Airflow UI shows import errors per file, so an error is only actionable if it la
 **Invalid input raises `AirloomError(path=..., message=...)` naming the file at fault, and the importer turns it
 into a `DagImportError` on the spec being imported.**
 
-- The error type is `import` when the spec is at fault and `project` when a shared file (`airloom.yaml`, a defaults
-  set, an environment file) is.
+- The error type is `import` when the spec is at fault and `project` when a shared file (`airloom.yaml`) is.
 - Any other exception is reported as an `import` error with its stack trace; the importer never raises.
 - Spec models are strict pydantic models (`extra="forbid"`, frozen): an unknown or misspelled key is an error.
 

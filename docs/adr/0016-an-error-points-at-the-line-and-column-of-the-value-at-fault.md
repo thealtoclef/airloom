@@ -19,7 +19,7 @@ error, it reads the file's YAML node tree and prints `file:line:column: message`
 - A pydantic validation error becomes one problem per pydantic error, each at its own location.
 - Builders name the key they reject (`schedule.timezone`, `bootstrap`, `default_args.queue`).
 - A missing key is reported at the mapping that should contain it.
-- A value that came from `${env.<key>}` is reported at the reference in the spec.
+- A destination that cannot be located is reported at its entry in `airloom.yaml`.
 - A key repeated in one YAML mapping is an error at the repeated key, as Airflow's own YAML Dags treat it, rather
   than the last value winning; merge keys (`<<`) may still be overridden.
 - A problem about a whole file (unreadable, invalid YAML, which carries the parser's own position) keeps the

@@ -8,7 +8,7 @@ import error on that file, and the Code tab shows the YAML you wrote.
 
 - **Specs, not templates**: a spec says what should exist (tables, schedule, destination, owner). Airflow loads it
   directly; nothing is rendered or synced.
-- **Explicit**: every source, callable, defaults set and environment is named in a file. No discovery, no
+- **Explicit**: every source, callable, destination and defaults set is named in a file. No discovery, no
   fallbacks, no values read from Variables or the environment while building a DAG.
 - **Deterministic**: the same commit gives the same serialized DAG on every host, so Dag versions change only on
   real changes.
@@ -36,7 +36,7 @@ Register the importer next to Airflow's YAML importer, on the Dag processor, the
 [dag_processor]
 dag_importer_configs = [
     {"classpath": "airloom.importer.AirloomDagImporter", "extensions": [".airloom.yaml"],
-     "kwargs": {"project_file": "airloom.yaml", "environment": "production"}},
+     "kwargs": {"project_file": "airloom.yaml"}},
     {"classpath": "airflow.sdk.importers.yaml_importer.YamlDagImporter"}
 ]
 
@@ -49,7 +49,7 @@ Keep `dag_discovery_safe_mode = True` (the default), otherwise the YAML importer
 ## A Dag bundle
 
 ```
-airloom.yaml                 # aliases, defaults sets and each environment's values
+airloom.yaml                 # aliases of sources, callables and destinations; defaults sets
 dags/<domain>/*.airloom.yaml # specs
 dbt/manifests/*.json         # pinned dbt manifests
 dbt/profiles.yml
@@ -57,11 +57,20 @@ dbt/profiles.yml
 
 ```yaml
 # airloom.yaml
-sources:                       # aliases: specs name a source or callable by alias, its path is written once
+sources:                       # aliases: specs name a source, callable or destination by alias, defined once
   shop: my_sources.shop:shop_source
 callables:
   alert_on_failure: my_alerts:on_failure
   alert_on_dbt_warning: my_alerts:on_dbt_warning
+
+destinations:                  # any dlt destination with its factory arguments; the alias is its dlt name
+  warehouse:
+    type: bigquery
+    config: {project_id: my-project, location: EU}
+    staging: {type: filesystem, config: {bucket_url: gs://my-bucket/dlt}}
+  crm:
+    type: postgres
+    config: {credentials: postgresql://loader@crm-db:5432/crm}   # password from DESTINATION__CRM__CREDENTIALS__PASSWORD
 
 defaults:                      # named defaults sets; a spec opts into one with `defaults: <name>`
   ingest:
@@ -82,28 +91,6 @@ defaults:                      # named defaults sets; a spec opts into one with 
         image: registry.example.com/dbt:1.4.0
         namespace: dbt
         pod_template_file: /opt/airflow/pod_templates/dbt.yaml
-
-environments:                  # values a spec reads as ${env.<key>}; the importer is bound to one environment
-  production:
-    warehouse:                 # any dlt destination, with its factory arguments
-      type: bigquery
-      config: {project_id: my-project, location: EU}
-      staging: {type: filesystem, config: {bucket_url: gs://my-bucket/dlt}}
-      asset_uri: bigquery://my-project/{dataset}/{table}
-    crm:
-      type: postgres
-      config: {credentials: postgresql://loader@crm-db:5432/crm}
-      asset_uri: postgres://crm-db:5432/crm/{dataset}/{table}
-  stage:
-    warehouse:
-      type: bigquery
-      config: {project_id: my-project-stage, location: EU}
-      staging: {type: filesystem, config: {bucket_url: gs://my-bucket-stage/dlt}}
-      asset_uri: bigquery://my-project-stage/{dataset}/{table}
-    crm:
-      type: postgres
-      config: {credentials: postgresql://loader@crm-db-stage:5432/crm}
-      asset_uri: postgres://crm-db-stage:5432/crm/{dataset}/{table}
 ```
 
 ```yaml
@@ -120,7 +107,7 @@ source_kwargs:
   store: main
 source_secrets:                # resolved on the worker when the task runs
   api_token: {env: SHOP_API_TOKEN}
-destination: ${env.warehouse}   # its staging comes with it
+destination: warehouse         # its staging comes with it; tables are assets bigquery://my-project/shop/<table>
 dataset: shop
 tables:
   users: {}
@@ -147,7 +134,7 @@ profiles_yml: dbt/profiles.yml
 profile: shop
 target: production
 dbt_executable: dbt
-asset_uri: ${env.warehouse.asset_uri} # one asset per model, from the manifest's schema and alias
+warehouse: warehouse           # one asset per model, where the warehouse keeps it
 select: [path:models/marts]
 test_behavior: after_each
 dbt_vars: {lookback_days: "{{ params.lookback_days }}"}
@@ -166,8 +153,8 @@ kind: reverse_etl
 dag_id: reverse_etl__crm
 owner: growth
 manifest: dbt/manifests/shop.json
-warehouse: ${env.warehouse}    # read through dlt's own client for the warehouse
-destination: ${env.crm}
+warehouse: warehouse           # read through dlt's own client for the warehouse
+destination: crm               # postgres://crm-db:5432/crm/crm/customers
 dataset: crm
 schedule:
   assets: [bigquery://my-project/marts/customers]
@@ -193,11 +180,18 @@ tasks:
       table: orders
       pipeline_name: shop__orders
       destination:
+        name: warehouse
         type: duckdb
         config: {credentials: /data/warehouse.duckdb}
-        asset_uri: duckdb://warehouse/{dataset}/{table}
       dataset_name: shop
 ```
+
+Every table's asset is named by where its destination keeps it, in the shape Airflow's providers and OpenLineage
+use, `{scheme}://{server}/{catalog}/{schema}/{table}`: `bigquery://{project}/{dataset}/{table}`,
+`snowflake://{account}/{database}/{schema}/{table}`, `postgres://{host}:{port}/{database}/{schema}/{table}` (also
+`redshift`, `mssql`), `doris://{host}:{port}/internal/{database}/{table}`, `duckdb://{file stem}/{schema}/{table}`
+and `{bucket_url}/{dataset}/{table}` for files. The location is read from the destination's `config`, so it must
+name its project, host or file there; a `@dlt.destination` sink keeps no table and has no asset.
 
 Every dlt and reverse ETL DAG has a `refresh` param (`drop_sources`, `drop_resources`, `drop_data`) to reset its
 pipelines for one run, and every dbt DAG a `full_refresh` param that passes `--full-refresh` to dbt.
@@ -205,9 +199,9 @@ pipelines for one run, and every dbt DAG a `full_refresh` param that passes `--f
 ## CLI
 
 ```bash
-airloom validate path/to/bundle --project-file airloom.yaml --environment production
-airloom plan path/to/bundle --base origin/main --project-file airloom.yaml --environment production
-airloom schema schemas/       # JSON Schemas for editors: airloom, defaults sets, specs
+airloom validate path/to/bundle --project-file airloom.yaml
+airloom plan path/to/bundle --base origin/main --project-file airloom.yaml
+airloom schema schemas/       # JSON Schemas for editors: airloom.yaml and specs
 ```
 
 `validate` imports every spec through the same importer the Dag processor runs, prints each error as
@@ -219,20 +213,20 @@ diff of Airflow's serialized DAG. Neither needs secrets.
 
 Install airloom, the sources' packages and the providers your destinations need into the Airflow image; Dag
 processors and workers must run the same image. With the official Helm chart, set the importer through the
-environment, one value per deployment:
+environment:
 
 ```yaml
 env:
   - name: AIRFLOW__DAG_PROCESSOR__DAG_IMPORTER_CONFIGS
     value: >-
       [{"classpath": "airloom.importer.AirloomDagImporter", "extensions": [".airloom.yaml"],
-        "kwargs": {"project_file": "airloom.yaml", "environment": "production"}},
+        "kwargs": {"project_file": "airloom.yaml"}},
        {"classpath": "airflow.sdk.importers.yaml_importer.YamlDagImporter"}]
   - name: AIRFLOW__COSMOS__ENABLE_CACHE
     value: "False"
 ```
 
-Serve the DAG repo as a git Dag bundle, and promote between environments by moving the ref each deployment tracks:
+Serve the DAG repo as a git Dag bundle, and promote by moving the ref each deployment tracks:
 
 ```ini
 [dag_processor]
@@ -248,8 +242,8 @@ In the DAG repo's CI, validate every change and post the plan on the pull reques
 - uses: actions/checkout@v5
   with: {fetch-depth: 0}
 - run: pip install "airloom[dlt,dbt]" -r requirements.txt
-- run: airloom validate . --project-file airloom.yaml --environment production
-- run: airloom plan . --base origin/${{ github.base_ref }} --project-file airloom.yaml --environment production > plan.md
+- run: airloom validate . --project-file airloom.yaml
+- run: airloom plan . --base origin/${{ github.base_ref }} --project-file airloom.yaml > plan.md
 - run: gh pr comment ${{ github.event.number }} --edit-last --create-if-none --body-file plan.md
   env: {GH_TOKEN: "${{ github.token }}"}
 ```

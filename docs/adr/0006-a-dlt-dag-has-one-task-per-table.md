@@ -34,10 +34,10 @@ one outlet.**
 tables:
   users: {}
   user_details: {}
-  orders: {asset_uri: duckdb://local/shop/orders}
+  orders: {hints: {primary_key: [id]}}
 ```
 
-- A table takes `asset_uri:` to override its derived URI.
+- A table's asset is named by where its destination keeps it, as dlt's naming writes the table.
 - Child tables that dlt creates from nested data belong to their resource's task and are not separate assets.
 - `bootstrap: <table>` runs one table's task before all the others.
 - The list is explicit: listing a source's resources means calling the source, which is not allowed during a build.

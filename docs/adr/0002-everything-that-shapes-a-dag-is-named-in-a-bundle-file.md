@@ -14,17 +14,15 @@ a commit.
 
 ## Decision
 
-**Every source, callable, defaults set and environment is named in a file in the bundle, each value has exactly one
+**Every source, callable, destination and defaults set is named in a file in the bundle, each value has exactly one
 place it can come from, and airloom adds nothing the files do not declare.**
 
-- `airloom.yaml` holds the aliases of sources and callables (name → `module:attribute`), the defaults sets and each
-  environment's values.
-- A spec references sources and callables by alias only. Pipeline names derive from the alias, so they survive a
+- `airloom.yaml` holds the aliases of sources and callables (name → `module:attribute`), of destinations (name →
+  dlt destination) and the defaults sets.
+- A spec references sources, callables and destinations by alias only. Pipeline names derive from the alias, so they survive a
   module move.
 - A spec opts into one defaults set with `defaults: <name>`. A defaults set holds what DAGs share: Airflow
   `default_args`, tags and, for dlt, `dlt_config`.
-- Per-environment values live under `environments.<environment>` in `airloom.yaml` and are referenced as
-  `${env.<key>}`. The environment is the importer's `environment` kwarg.
 - Nothing is discovered: no entry points, module scanning or runtime heuristics. A new kind is added to the
   registry in `build.py`.
 - airloom sets only the DAG and task arguments the spec and its defaults set declare, plus values a kind derives by

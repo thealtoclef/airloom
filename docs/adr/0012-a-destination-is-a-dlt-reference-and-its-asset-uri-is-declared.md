@@ -1,5 +1,9 @@
 # A destination is a dlt reference, and its asset URI is declared
 
+Partially superseded by
+[0024](0024-destinations-are-named-in-the-project-file-and-their-asset-uris-are-derived.md): destinations are
+aliases in `airloom.yaml`, and their tables' asset URIs are derived, not declared.
+
 A `kind: dlt` DAG must know at build time where each table lands, to give the table's task its asset; dlt needs the
 destination only in `execute()`. dlt resolves any destination by name with `Destination.from_reference(type,
 **config)`, and the same for staging.

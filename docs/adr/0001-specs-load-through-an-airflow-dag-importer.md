@@ -27,8 +27,8 @@ each definition an importer lists by the definition's own `suffix` property.
   `.airloom.yaml`, so Airflow's own `YamlDagImporter` keeps every other `.yaml` file. Both importers are configured
   side by side, and airloom operators can be used from native YAML Dags.
 - `dag_discovery_safe_mode` stays `True`, Airflow's default; with it off, `YamlDagImporter` also claims spec files.
-- The importer takes two required kwargs, `project_file` and `environment`, set identically on the Dag processor,
-  the workers and the CLI.
+- The importer takes one required kwarg, `project_file`, set identically on the Dag processor, the workers and the
+  CLI.
 - airloom requires Airflow `>=3.4,<3.5` and uses only `airflow.sdk` APIs. Engines are extras, imported lazily:
   `airloom[dlt]` and `airloom[dbt]` (Cosmos).
 

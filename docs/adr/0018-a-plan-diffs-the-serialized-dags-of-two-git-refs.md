@@ -1,6 +1,6 @@
 # A plan diffs the serialized DAGs of two git refs
 
-A change to a shared file (`airloom.yaml`, a defaults set, an environment file) changes every DAG that uses it, and
+A change to a shared file (`airloom.yaml`) changes every DAG that uses it, and
 a one-line spec change can add tasks, assets or retries. A reviewer reading the YAML diff cannot see that. Airflow
 already has a complete, deterministic description of a DAG: its serialized form, which it hashes to version DAGs.
 
@@ -12,7 +12,7 @@ already has a complete, deterministic description of a DAG: its serialized form,
 
 ## Decision
 
-**`airloom plan <bundle> --base <ref> --project-file <file> --environment <env>` builds the bundle at `<ref>` and in
+**`airloom plan <bundle> --base <ref> --project-file <file>` builds the bundle at `<ref>` and in
 the working tree, and prints the difference as Markdown.**
 
 - The base bundle is extracted with `git archive <ref>` into a temporary directory; nothing in the checkout changes.

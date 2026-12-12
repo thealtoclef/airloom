@@ -40,8 +40,8 @@ dag_id: reverse_etl__crm
 owner: growth
 defaults: ingest
 manifest: dbt/manifests/shop.json
-warehouse: ${env.warehouse}
-destination: ${env.crm}
+warehouse: warehouse
+destination: crm
 dataset: crm
 schedule:
   assets: [bigquery://my-project/marts/customers]
@@ -57,25 +57,25 @@ models:
 - A model is found by name among the manifest's models, seeds and snapshots; an unknown, ambiguous or ephemeral
   model is an error when the DAG is built.
 - `relation_source(warehouse, schema, table, columns, chunk_size)` builds the warehouse with
-  `Destination.from_reference`, reads the columns and types of `schema.table` (the node's schema and alias) from the
+  `Destination.from_reference` under its alias, reads the columns and types of `schema.table` (the node's schema and alias) from the
   warehouse, declares them in a dlt schema with `direct` naming so dbt's names are kept, and reads the table with
   `dlt.dataset(...).table(...)`: all columns, or `columns`, as Arrow batches of `chunk_size` rows (default 50 000).
   Its resource is named `table`, which is therefore the loaded table's name unless a `table_name` hint renames it.
 - An `incremental` hint is pushed down with dlt's `Relation.incremental` without advancing it, and the resource's
   incremental then deduplicates and keeps the cursor in the pipeline's state. `row_order` orders the query as in
   `sql_table`. The cursor must be a column name.
-- Each task's inlet is the model's asset, from the warehouse's `asset_uri` template; its outlet is the loaded table's
-  asset, from the destination's.
+- Each task's inlet is the model's asset, named by where the warehouse keeps it; its outlet is the loaded table's
+  asset, named by where the destination keeps it.
 - The pipeline is named `reverse_etl__<model>`, and its schema after it.
 - Everything else is `kind: dlt`'s: destinations, staging, `dlt_config`, `source_settings`, hints, adapters, the
   `refresh` param, defaults sets.
 
 ## Consequences
 
-- The warehouse is described once, in the environment file, and used to write (dlt), to name assets (dlt, dbt)
-  and to read (reverse ETL).
+- The warehouse is described once, in `airloom.yaml`, and used to write (dlt), to name assets (dlt, dbt) and to
+  read (reverse ETL).
 - Any destination dlt has, including `@dlt.destination` sinks referenced as `destination` with a
-  `destination_callable`, is a reverse ETL target without airloom code.
+  `destination_callable`, is a reverse ETL target without airloom code; a sink's tasks have no outlet.
 - airloom writes no SQL; the query is dlt's, in the warehouse's dialect, with literals cast to the cursor's type.
 - The warehouse must be a dlt SQL destination, and workers need pyarrow (in the `airloom[dlt]` extra).
 - A model is read from the catalog the warehouse destination is configured with: its BigQuery project, Snowflake
