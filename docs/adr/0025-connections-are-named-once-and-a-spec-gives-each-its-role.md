@@ -1,5 +1,9 @@
 # Connections are named once, and a spec gives each its role
 
+Partially superseded by
+[0026](0026-secrets-are-resolved-by-dlt-dbt-and-airflow-natively.md): a connection has no `secrets`; dlt
+reads them under the connection's name.
+
 Supersedes `kind: reverse_etl` of
 [0022](0022-reverse-etl-loads-dbt-models-with-dlt-reading-through-the-warehouse-destination.md) (its
 `relation_source` stays), the `sources` aliases of

@@ -1,8 +1,8 @@
 # Secrets are references in the spec, resolved in `execute()`
 
-Partially superseded by
-[0025](0025-connections-are-named-once-and-a-spec-gives-each-its-role.md): an Airflow Connection field is referenced as
-`{airflow_connection: CONN_ID, field: FIELD}`.
+Superseded by
+[0026](0026-secrets-are-resolved-by-dlt-dbt-and-airflow-natively.md): airloom resolves no secret; dlt, dbt
+and Airflow resolve their own.
 
 A dlt source declares its secrets as arguments defaulting to `dlt.secrets.value`, which dlt resolves from its config
 providers when the source is called: environment variables named `SOURCES__<SOURCE>__<ARG>`, `secrets.toml`,
