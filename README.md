@@ -4,6 +4,11 @@ airloom is an Airflow Dag importer. Each `*.airloom.yaml` file in a Dag bundle b
 dlt, Cosmos and Airflow 3 features: per-table assets, Task SDK operators, Dag versioning. A broken spec is an
 import error on that file, and the Code tab shows the YAML you wrote.
 
+It plugs into Airflow 3.4's Dag importers (AIP-85), which let a Dag processor read any file format: the Dag
+processor hands each spec to airloom, which returns the DAG itself, with no Python file generating it. A spec is
+airloom's own format, describing tables, connections and a schedule, not Airflow's task-level YAML Dags, which can
+run in the same bundle.
+
 ## What it is
 
 - **Specs, not templates**: a spec says what should exist (tables, schedule, destination, owner). Airflow loads it
