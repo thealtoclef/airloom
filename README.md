@@ -27,8 +27,8 @@ import error on that file, and the Code tab shows the YAML you wrote.
 pip install "airloom[dlt,dbt]"
 ```
 
-`airloom[dlt]` installs dlt from PyPI with pyarrow (`dlt[parquet]`) and sqlglot. To run a dlt fork that ships the
-same `dlt` package, install `airloom[dbt]`, the fork, pyarrow and `sqlglot>=30.40` instead.
+`airloom[dlt]` installs dlt from PyPI with pyarrow (`dlt[parquet]`). To run a dlt fork that ships the same `dlt`
+package, install `airloom[dbt]`, the fork and pyarrow instead.
 
 Register the importer next to Airflow's YAML importer, on the Dag processor, the workers and the CLI:
 

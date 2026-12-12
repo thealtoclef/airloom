@@ -21,8 +21,6 @@ class DbtRelation:
     schema: str
     alias: str
     materialized: str
-    # the fully qualified name with the adapter's quoting; None for ephemeral models
-    relation_name: str | None
 
     @property
     def is_ephemeral(self) -> bool:
@@ -42,7 +40,6 @@ def load_relations(*, manifest_path: Path, referenced_from: Path, key: Key) -> d
                 schema=node["schema"],
                 alias=node["alias"],
                 materialized=node["config"]["materialized"],
-                relation_name=node["relation_name"],
             )
             for unique_id, node in nodes.items()
             if node["resource_type"] in RELATION_TYPES

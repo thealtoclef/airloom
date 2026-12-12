@@ -21,7 +21,6 @@ def build_node(*, name: str, package: str = "demo", database: str | None = "ware
         "schema": "marts",
         "alias": name,
         "config": {"materialized": "table"},
-        "relation_name": f'"{database}"."marts"."{name}"' if database else f'"marts"."{name}"',
         "package_name": package,
     }
 
@@ -39,7 +38,7 @@ def test_only_relations_are_read(tmp_path: Path) -> None:
     relations = load_relations(manifest_path=path, referenced_from=tmp_path / "spec.yaml", key=("manifest",))
 
     assert list(relations) == ["model.demo.users"]
-    assert relations["model.demo.users"].relation_name == '"warehouse"."marts"."users"'
+    assert relations["model.demo.users"].alias == "users"
 
 
 def test_an_unreadable_manifest_names_it(tmp_path: Path) -> None:
@@ -72,7 +71,6 @@ def test_a_relation_without_a_database_cannot_fill_database(tmp_path: Path) -> N
         schema="marts",
         alias="users",
         materialized="table",
-        relation_name='"marts"."users"',
     )
 
     assert (

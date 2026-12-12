@@ -21,7 +21,6 @@ def test_each_model_is_a_task_reading_its_relation(dagbag: DagBag) -> None:
     assert task.pipeline_name == "reverse_etl__user_orders"
     assert task.source_kwargs == {
         "warehouse": {"type": "duckdb", "config": {"credentials": "/tmp/airloom/warehouse.duckdb"}},
-        "relation": '"warehouse"."marts"."customer_orders"',
         "schema": "marts",
         "table": "customer_orders",
         "columns": ["user_id", "name", "orders"],

@@ -252,7 +252,6 @@ dbt = [
 ]
 dlt = [
     { name = "dlt", extra = ["parquet"] },
-    { name = "sqlglot" },
 ]
 
 [package.dev-dependencies]
@@ -275,7 +274,6 @@ requires-dist = [
     { name = "dlt", extras = ["parquet"], marker = "extra == 'dlt'", specifier = ">=1.33" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pyyaml", specifier = ">=6.0.4" },
-    { name = "sqlglot", marker = "extra == 'dlt'", specifier = ">=30.40.0" },
     { name = "typer", specifier = ">=0.29.3" },
 ]
 provides-extras = ["dlt", "dbt"]

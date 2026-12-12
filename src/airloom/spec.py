@@ -10,8 +10,6 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstra
 
 IMPORT_PATH_PATTERN = r"^[A-Za-z_][\w.]*:[A-Za-z_][\w.]*$"
 IDENTIFIER_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
-# a plain SQL column name, which an incremental cursor must be to be pushed down to a relation
-COLUMN_NAME_PATTERN = r"^[A-Za-z_][\w$]*$"
 
 ImportPath = Annotated[str, StringConstraints(pattern=IMPORT_PATH_PATTERN)]
 Identifier = Annotated[str, StringConstraints(pattern=IDENTIFIER_PATTERN)]

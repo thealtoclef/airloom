@@ -12,9 +12,11 @@ from airloom.kinds.common import find_bundle_file
 from airloom.kinds.load import LoadTask, build_load_dag, derive_pipeline_name
 from airloom.manifest import DbtRelation, derive_relation_asset_uri, load_relations
 from airloom.project import Project
-from airloom.spec import COLUMN_NAME_PATTERN, ReverseEtlSpec
+from airloom.spec import ReverseEtlSpec
 
 RELATION_SOURCE = "airloom.sources.relation:relation_source"
+# dlt reads a dotted cursor path as a column of another table, which a relation read alone does not have
+COLUMN_NAME = re.compile(r"[A-Za-z_][\w$]*")
 
 
 def find_model(*, relations: dict[str, DbtRelation], name: str, path: Path) -> DbtRelation:
@@ -41,7 +43,7 @@ def build_reverse_etl_dag(*, spec: ReverseEtlSpec, project: Project, path: Path)
     for name, model_spec in spec.models.items():
         relation = find_model(relations=relations, name=name, path=path)
         incremental = model_spec.hints.incremental if model_spec.hints is not None else None
-        if incremental is not None and not re.fullmatch(COLUMN_NAME_PATTERN, incremental.cursor_path):
+        if incremental is not None and not COLUMN_NAME.fullmatch(incremental.cursor_path):
             raise AirloomError(
                 path=path,
                 message=f"Cursor path {incremental.cursor_path!r} must be a column name to read a relation",
@@ -55,7 +57,6 @@ def build_reverse_etl_dag(*, spec: ReverseEtlSpec, project: Project, path: Path)
                 source=RELATION_SOURCE,
                 source_kwargs={
                     "warehouse": warehouse,
-                    "relation": relation.relation_name,
                     "schema": relation.schema,
                     "table": relation.alias,
                     "columns": model_spec.columns,

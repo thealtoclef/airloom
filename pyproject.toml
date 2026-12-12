@@ -20,7 +20,6 @@ airloom = "airloom.cli:app"
 [project.optional-dependencies]
 dlt = [
     "dlt[parquet]>=1.33",
-    "sqlglot>=30.40.0",
 ]
 dbt = [
     "astronomer-cosmos>=1.16.0",

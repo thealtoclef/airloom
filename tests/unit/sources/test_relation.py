@@ -1,4 +1,4 @@
-"""`relation_source` reads a warehouse relation through its dlt destination, pushing incremental ranges down."""
+"""`relation_source` reads a warehouse relation through dlt's dataset on its destination, pushing incremental ranges down."""
 
 from __future__ import annotations
 
@@ -9,10 +9,11 @@ from typing import Any
 import dlt
 import duckdb
 import pytest
+from dlt.dataset.relation import Relation
 
-from airloom.sources.relation import build_select
-
-DUCKDB = "duckdb"
+from airloom.operators.dlt import build_incremental
+from airloom.sources import relation_source
+from airloom.sources.relation import open_relation, select_rows
 
 
 def bound(incremental: Any, *, last_value: Any) -> Any:
@@ -22,101 +23,78 @@ def bound(incremental: Any, *, last_value: Any) -> Any:
     return incremental
 
 
-def render(*, dialect: str = DUCKDB, casefold: Any = str, **kwargs: Any) -> str:
-    arguments: dict[str, Any] = {"relation": '"wh"."marts"."orders"', "columns": None, **kwargs}
-    return build_select(**arguments, dialect=dialect, casefold=casefold).sql(dialect=dialect)
+@pytest.fixture
+def warehouse(tmp_path: Path) -> Path:
+    path = tmp_path / "warehouse.duckdb"
+    with duckdb.connect(str(path)) as connection:
+        connection.sql(
+            'create schema marts; create table marts."Orders" as select range as id, 1 as "Amount" from range(3)'
+        )
+    return path
 
 
-def test_selects_every_column_of_the_relation_as_dbt_names_it() -> None:
-    assert render(incremental=None) == 'SELECT * FROM "wh"."marts"."orders"'
+@pytest.fixture
+def orders(warehouse: Path) -> Relation:
+    return open_relation(destination=dlt.destinations.duckdb(str(warehouse)), schema="marts", table="Orders")
 
 
-def test_selects_only_the_declared_columns() -> None:
-    assert render(columns=["id", "amount"], incremental=None) == 'SELECT "id", "amount" FROM "wh"."marts"."orders"'
+def where(relation: Relation) -> str:
+    return relation.to_sql().partition(" WHERE ")[2]
 
 
-def test_first_run_reads_everything() -> None:
-    assert render(incremental=dlt.sources.incremental("id")) == 'SELECT * FROM "wh"."marts"."orders"'
+def test_reads_the_relation_under_dbts_own_names(orders: Relation) -> None:
+    rows = select_rows(relation=orders, columns=["Amount"], incremental=None)
+
+    assert 'FROM "marts"."Orders"' in rows.to_sql()
+    assert rows.arrow().to_pylist() == [{"Amount": 1}] * 3
+
+
+def test_a_relation_missing_from_the_warehouse_is_an_error(warehouse: Path) -> None:
+    with pytest.raises(ValueError, match="Relation marts.nope is not in the warehouse 'duckdb'"):
+        open_relation(destination=dlt.destinations.duckdb(str(warehouse)), schema="marts", table="nope")
+
+
+def test_first_run_reads_every_row_with_a_cursor_value(orders: Relation) -> None:
+    incremental = dlt.sources.incremental("id")
+
+    # sql cannot raise on a missing cursor value, so dlt's dataset leaves those rows out and warns
+    assert where(select_rows(relation=orders, columns=None, incremental=incremental)) == 'NOT "Orders"."id" IS NULL'
 
 
 @pytest.mark.parametrize(
-    ("arguments", "where"),
+    ("arguments", "condition"),
     [
-        ({}, '"id" >= 5'),
-        ({"range_start": "open"}, '"id" > 5'),
-        ({"last_value_func": min}, '"id" <= 5'),
-        ({"end_value": 9}, '"id" >= 5 AND "id" < 9'),
-        ({"end_value": 9, "range_end": "closed"}, '"id" >= 5 AND "id" <= 9'),
-        ({"on_cursor_value_missing": "include"}, '"id" >= 5 OR "id" IS NULL'),
-        ({"on_cursor_value_missing": "exclude"}, '"id" >= 5 AND NOT "id" IS NULL'),
+        ({}, '"Orders"."id" >= CAST(1 AS BIGINT) AND NOT "Orders"."id" IS NULL'),
+        ({"range_start": "open"}, '"Orders"."id" > CAST(1 AS BIGINT) AND NOT "Orders"."id" IS NULL'),
+        ({"last_value_func": min}, '"Orders"."id" <= CAST(1 AS BIGINT) AND NOT "Orders"."id" IS NULL'),
+        ({"on_cursor_value_missing": "include"}, '"Orders"."id" >= CAST(1 AS BIGINT) OR "Orders"."id" IS NULL'),
     ],
 )
-def test_incremental_range_is_pushed_down_like_sql_table(arguments: dict[str, Any], where: str) -> None:
-    incremental = bound(dlt.sources.incremental("id", **arguments), last_value=5)
-    assert render(incremental=incremental) == f'SELECT * FROM "wh"."marts"."orders" WHERE {where}'
+def test_incremental_range_is_pushed_down(orders: Relation, arguments: dict[str, Any], condition: str) -> None:
+    incremental = bound(dlt.sources.incremental("id", **arguments), last_value=1)
+
+    assert where(select_rows(relation=orders, columns=None, incremental=incremental)) == condition
 
 
-def test_lag_widens_the_pushed_down_range() -> None:
-    incremental = bound(dlt.sources.incremental("id", lag=2), last_value=5)
-    # dlt subtracts the lag from the last value when it binds the incremental to the resource
-    incremental._start_value = 3
-    assert render(incremental=incremental).endswith('WHERE "id" >= 3')
+@pytest.mark.parametrize(
+    ("arguments", "order"),
+    [({"row_order": "desc"}, "DESC"), ({"row_order": "asc", "last_value_func": min}, "DESC")],
+)
+def test_row_order_is_relative_to_the_cursor(orders: Relation, arguments: dict[str, Any], order: str) -> None:
+    incremental = bound(dlt.sources.incremental("id", **arguments), last_value=1)
+
+    assert select_rows(relation=orders, columns=None, incremental=incremental).to_sql().endswith(f'"id" {order}')
 
 
-def test_exclude_missing_cursor_values_applies_from_the_first_run() -> None:
-    incremental = dlt.sources.incremental("id", on_cursor_value_missing="exclude")
-    assert render(incremental=incremental).endswith('WHERE NOT "id" IS NULL')
-
-
-def test_a_nested_cursor_path_cannot_be_pushed_down() -> None:
-    with pytest.raises(ValueError, match="Cursor path 'data.id' must be a column name"):
-        render(incremental=dlt.sources.incremental("data.id"))
-
-
-def test_case_folding_warehouses_get_folded_columns_and_dbts_own_relation_name() -> None:
-    incremental = bound(dlt.sources.incremental("updated_at"), last_value=5)
-    sql = render(
-        relation="ANALYTICS.MARTS.CUSTOMERS",
-        columns=["customer_id", "updated_at"],
-        incremental=incremental,
-        dialect="snowflake",
-        casefold=str.upper,
-    )
-    assert sql == 'SELECT "CUSTOMER_ID", "UPDATED_AT" FROM ANALYTICS.MARTS.CUSTOMERS WHERE "UPDATED_AT" >= 5'
-
-
-def test_row_order_follows_the_cursor() -> None:
-    incremental = bound(dlt.sources.incremental("id", row_order="desc"), last_value=5)
-    assert render(incremental=incremental).endswith('WHERE "id" >= 5 ORDER BY "id" DESC')
-
-
-def test_row_order_is_relative_to_a_min_cursor() -> None:
-    incremental = bound(dlt.sources.incremental("id", last_value_func=min, row_order="asc"), last_value=5)
-    assert render(incremental=incremental).endswith('WHERE "id" <= 5 ORDER BY "id" DESC')
-
-
-def test_a_custom_last_value_function_reads_everything() -> None:
-    incremental = bound(dlt.sources.incremental("id", last_value_func=lambda values: values[-1]), last_value=5)
-    assert render(incremental=incremental) == 'SELECT * FROM "wh"."marts"."orders"'
-
-
-def test_loads_a_relation_incrementally_into_any_destination(tmp_path: Path) -> None:
-    from airloom.operators.dlt import build_incremental
-    from airloom.sources import relation_source
-
-    warehouse = tmp_path / "warehouse.duckdb"
-    with duckdb.connect(str(warehouse)) as connection:
-        connection.sql("create schema marts; create table marts.orders as select * from range(3) t(id)")
-
+def test_loads_a_relation_incrementally_into_any_destination(tmp_path: Path, warehouse: Path) -> None:
     def load() -> dict[str, int]:
         source = relation_source(
             warehouse={"type": "duckdb", "config": {"credentials": str(warehouse)}},
-            relation='"warehouse"."marts"."orders"',
             schema="marts",
-            table="orders",
+            table="Orders",
             chunk_size=2,
         )
-        source.resources["orders"].apply_hints(
+        source.resources["Orders"].apply_hints(
             incremental=build_incremental({"cursor_path": "id", "last_value_func": "max"})
         )
         pipeline = dlt.pipeline(
@@ -131,18 +109,13 @@ def test_loads_a_relation_incrementally_into_any_destination(tmp_path: Path) -> 
     assert load()["orders"] == 3
     assert "orders" not in load()
     with duckdb.connect(str(warehouse)) as connection:
-        connection.sql("insert into marts.orders values (3)")
+        connection.sql('insert into marts."Orders" values (3, 1)')
     assert load()["orders"] == 1
 
 
-def test_loads_a_relation_without_an_incremental(tmp_path: Path) -> None:
-    from airloom.sources import relation_source
-
-    warehouse = tmp_path / "warehouse.duckdb"
-    with duckdb.connect(str(warehouse)) as connection:
-        connection.sql("create schema marts; create table marts.users as select 1 as id, 'ada' as name")
+def test_loads_the_declared_columns_without_an_incremental(tmp_path: Path, warehouse: Path) -> None:
     pipeline = dlt.pipeline(
-        pipeline_name="reverse_etl__users",
+        pipeline_name="reverse_etl__orders",
         pipelines_dir=str(tmp_path / "pipelines"),
         destination=dlt.destinations.duckdb(str(tmp_path / "apps.duckdb")),
         dataset_name="crm",
@@ -150,12 +123,11 @@ def test_loads_a_relation_without_an_incremental(tmp_path: Path) -> None:
 
     source = relation_source(
         warehouse={"type": "duckdb", "config": {"credentials": str(warehouse)}},
-        relation='"warehouse"."marts"."users"',
         schema="marts",
-        table="users",
-        columns=["name"],
+        table="Orders",
+        columns=["Amount"],
     )
     pipeline.run(source)
 
     with duckdb.connect(str(tmp_path / "apps.duckdb"), read_only=True) as apps:
-        assert apps.sql("select name from crm.users").fetchall() == [("ada",)]
+        assert apps.sql("select amount from crm.orders").fetchall() == [(1,)] * 3
