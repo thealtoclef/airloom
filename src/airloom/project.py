@@ -4,17 +4,36 @@ from __future__ import annotations
 
 import importlib
 import re
+from collections.abc import Hashable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
 from pydantic import ValidationError
+from yaml.constructor import ConstructorError
 
 from airloom.errors import AirloomError, Key
 from airloom.spec import DefaultsSet, ProjectFile
 
 ENV_REF = re.compile(r"\$\{env\.([A-Za-z_][A-Za-z0-9_.]*)\}")
+
+
+class UniqueKeyLoader(yaml.SafeLoader):
+    """PyYAML's safe loader, except that a key repeated in one mapping is an error rather than the last one winning."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+        seen: set[Any] = set()
+        for key_node, _ in node.value:
+            # a merge key (`<<`) may repeat, and a key written out may override a merged one
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                continue
+            key = self.construct_object(key_node, deep=deep)
+            # an unhashable key is left to the safe loader, which rejects it
+            if isinstance(key, Hashable) and key in seen:
+                raise ConstructorError(None, None, f"Duplicate key {key!r}", key_node.start_mark)
+            seen.add(key)
+        return super().construct_mapping(node, deep=deep)
 
 
 def read_yaml(path: Path) -> Any:
@@ -23,7 +42,7 @@ def read_yaml(path: Path) -> Any:
     except OSError as exc:
         raise AirloomError(path=path, message=f"Cannot read file: {exc.strerror}") from exc
     try:
-        return yaml.safe_load(text)
+        return yaml.load(text, Loader=UniqueKeyLoader)
     except yaml.YAMLError as exc:
         raise AirloomError(path=path, message=f"Invalid YAML: {exc}") from exc
 

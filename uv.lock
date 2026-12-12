@@ -240,7 +240,6 @@ source = { editable = "." }
 default-groups = ["lint", "test"]
 dependencies = [
     { name = "apache-airflow" },
-    { name = "croniter" },
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "typer" },
@@ -270,7 +269,6 @@ test = [
 requires-dist = [
     { name = "apache-airflow", specifier = ">=3.4,<3.5" },
     { name = "astronomer-cosmos", marker = "extra == 'dbt'", specifier = ">=1.16.0" },
-    { name = "croniter", specifier = ">=7.0.0" },
     { name = "dlt", extras = ["parquet"], marker = "extra == 'dlt'", specifier = ">=1.33" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pyyaml", specifier = ">=6.0.4" },

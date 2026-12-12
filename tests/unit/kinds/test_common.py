@@ -20,6 +20,13 @@ def test_dlt_schedule_is_a_cron_trigger_in_its_timezone(dagbag: DagBag) -> None:
     assert (timetable.expression, str(timetable.timezone)) == ("0 2 * * *", "Asia/Ho_Chi_Minh")
 
 
+def test_a_cron_preset_airflow_accepts_is_accepted(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(bundle / "dags/demo/dlt__demo.airloom.yaml", old='cron: "0 2 * * *"', new="cron: '@quarterly'")
+
+    assert load_dagbag(bundle).dags["dlt__demo"].timetable.expression == "0 0 1 */3 *"
+
+
 def test_cron_and_assets_together_run_on_either(tmp_path: Path) -> None:
     from airflow.sdk import AssetOrTimeSchedule
 

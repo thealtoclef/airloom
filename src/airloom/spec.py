@@ -121,18 +121,18 @@ SchemaContract = SchemaContractMode | dict[Literal["tables", "columns", "data_ty
 
 
 class IncrementalHint(StrictModel):
-    """Arguments of `dlt.sources.incremental`, with `last_value_func` named rather than passed as code."""
+    """Arguments of `dlt.sources.incremental`, as dlt's `IncrementalArgs`; an unset argument keeps dlt's default."""
 
     cursor_path: str = Field(min_length=1)
     initial_value: Any = None
     end_value: Any = None
-    last_value_func: Literal["max", "min"] = "max"
+    last_value_func: Literal["max", "min"] | None = None
     primary_key: str | list[str] | None = None
     row_order: Literal["asc", "desc"] | None = None
-    on_cursor_value_missing: Literal["raise", "include", "exclude"] = "raise"
+    on_cursor_value_missing: Literal["raise", "include", "exclude"] | None = None
     lag: float | None = Field(default=None, ge=0)
-    range_start: Literal["open", "closed"] = "closed"
-    range_end: Literal["open", "closed"] = "open"
+    range_start: Literal["open", "closed"] | None = None
+    range_end: Literal["open", "closed"] | None = None
 
 
 class TableHints(StrictModel):

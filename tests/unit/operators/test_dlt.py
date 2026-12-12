@@ -138,12 +138,18 @@ def test_source_gets_its_settings_and_the_tables_hints(monkeypatch: pytest.Monke
     assert [o.uri for o in operator.outlets] == ["bigquery://analytics/shop/shop_orders"]
 
 
-def test_incremental_hint_becomes_dlts_incremental() -> None:
-    from dlt.extract.incremental import Incremental
+def test_incremental_hint_reaches_dlt_as_its_arguments() -> None:
+    operator = build_operator(
+        source_kwargs={"api_token": "token"},
+        hints={"incremental": {"cursor_path": "updated_at", "last_value_func": "min", "lag": 3600}},
+    )
 
-    from airloom.operators.dlt import build_incremental
+    incremental = operator.build_source().resources["orders"].incremental
 
-    incremental = build_incremental({"cursor_path": "updated_at", "last_value_func": "min", "lag": 3600})
-
-    assert isinstance(incremental, Incremental)
     assert (incremental.cursor_path, incremental.last_value_func, incremental.lag) == ("updated_at", min, 3600)
+    # unset arguments keep dlt's own defaults
+    assert (incremental.range_start, incremental.range_end, incremental.on_cursor_value_missing) == (
+        "closed",
+        "open",
+        "raise",
+    )

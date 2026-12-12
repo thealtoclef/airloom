@@ -21,6 +21,7 @@ def test_each_model_is_a_task_reading_its_relation(dagbag: DagBag) -> None:
     assert task.pipeline_name == "reverse_etl__user_orders"
     assert task.source_kwargs == {
         "warehouse": {"type": "duckdb", "config": {"credentials": "/tmp/airloom/warehouse.duckdb"}},
+        "database": "warehouse",
         "schema": "marts",
         "table": "customer_orders",
         "columns": ["user_id", "name", "orders"],
@@ -45,16 +46,8 @@ def test_a_reverse_etl_dag_is_a_dlt_load(dagbag: DagBag) -> None:
     assert task.refresh == "{{ params.refresh }}"
     assert task.dataset_name == "crm"
     assert task.dlt_config == {"runtime.dlthub_telemetry": False}
-    assert task.hints == {
-        "incremental": {
-            "cursor_path": "order_id",
-            "last_value_func": "max",
-            "row_order": "asc",
-            "on_cursor_value_missing": "raise",
-            "range_start": "closed",
-            "range_end": "open",
-        }
-    }
+    # unset incremental arguments are left out, so dlt applies its own defaults
+    assert task.hints == {"incremental": {"cursor_path": "order_id", "row_order": "asc"}}
 
 
 @pytest.mark.parametrize(

@@ -17,9 +17,13 @@ from dlt.destinations.job_client_impl import SqlJobClientBase
 from dlt.extract.incremental import Incremental
 
 
-def open_relation(*, destination: Any, schema: str, table: str) -> Relation:
+def open_relation(*, destination: Any, database: str | None, schema: str, table: str) -> Relation:
     """
     The relation `schema.table` in the warehouse, as a dlt dataset table.
+
+    The warehouse reads from the catalog its destination is configured with (a BigQuery project, a Snowflake
+    database). A relation in another catalog is an error naming both; give the spec a warehouse configured for it.
+    A warehouse whose table names carry no catalog (DuckDB, Postgres) reads from the database it connects to.
 
     dlt queries only tables its schema knows, so the relation's columns and types are read from the warehouse and
     declared in a schema of their own. Its names are taken as they are (dlt's `direct` naming), and dlt folds them
@@ -31,6 +35,13 @@ def open_relation(*, destination: Any, schema: str, table: str) -> Relation:
         raise TypeError(f"Warehouse {destination.destination_name!r} is not a SQL destination to read a relation from")
     # dlt annotates the exception arguments of `JobClientBase.__exit__` as never None
     with client:  # ty: ignore[invalid-context-manager]
+        catalog = client.sql_client.catalog_name(quote=False)
+        casefold = client.capabilities.casefold_identifier
+        if catalog is not None and database is not None and catalog != casefold(database):
+            raise ValueError(
+                f"Relation {database}.{schema}.{table} is in {database!r}, but warehouse "
+                f"{destination.destination_name!r} reads from {catalog!r}"
+            )
         columns = dict(client.get_storage_tables([table])).get(table)
     if not columns:
         raise ValueError(f"Relation {schema}.{table} is not in the warehouse {destination.destination_name!r}")
@@ -58,6 +69,7 @@ def select_rows(*, relation: Relation, columns: Sequence[str] | None, incrementa
 def relation_source(
     *,
     warehouse: Mapping[str, Any],
+    database: str | None,
     schema: str,
     table: str,
     columns: Sequence[str] | None = None,
@@ -65,6 +77,9 @@ def relation_source(
 ) -> Any:
     """
     One resource named `table`, yielding the rows of relation `schema.table` as Arrow tables of `chunk_size` rows.
+
+    `database` is the relation's catalog as dbt names it (None where the adapter has none), checked against the
+    warehouse's.
 
     `warehouse` is a dlt destination reference (`type` and `config`); dlt's dataset reads the relation through it,
     with its credentials and in its SQL dialect. An incremental applied to the resource as a hint is pushed down as
@@ -74,7 +89,7 @@ def relation_source(
 
     @dlt.resource(name=table)
     def read_relation(incremental: Incremental[Any] | None = None) -> Iterator[Any]:
-        relation = open_relation(destination=destination, schema=schema, table=table)
+        relation = open_relation(destination=destination, database=database, schema=schema, table=table)
         rows = select_rows(relation=relation, columns=columns, incremental=incremental)
         yield from rows.iter_arrow(chunk_size=chunk_size)
 

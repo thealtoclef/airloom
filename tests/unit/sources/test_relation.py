@@ -10,8 +10,8 @@ import dlt
 import duckdb
 import pytest
 from dlt.dataset.relation import Relation
+from dlt.destinations.impl.duckdb.sql_client import DuckDbSqlClient
 
-from airloom.operators.dlt import build_incremental
 from airloom.sources import relation_source
 from airloom.sources.relation import open_relation, select_rows
 
@@ -35,7 +35,9 @@ def warehouse(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def orders(warehouse: Path) -> Relation:
-    return open_relation(destination=dlt.destinations.duckdb(str(warehouse)), schema="marts", table="Orders")
+    return open_relation(
+        destination=dlt.destinations.duckdb(str(warehouse)), database="warehouse", schema="marts", table="Orders"
+    )
 
 
 def where(relation: Relation) -> str:
@@ -51,7 +53,24 @@ def test_reads_the_relation_under_dbts_own_names(orders: Relation) -> None:
 
 def test_a_relation_missing_from_the_warehouse_is_an_error(warehouse: Path) -> None:
     with pytest.raises(ValueError, match="Relation marts.nope is not in the warehouse 'duckdb'"):
-        open_relation(destination=dlt.destinations.duckdb(str(warehouse)), schema="marts", table="nope")
+        open_relation(
+            destination=dlt.destinations.duckdb(str(warehouse)), database="warehouse", schema="marts", table="nope"
+        )
+
+
+def test_a_relation_in_another_catalog_than_the_warehouses_is_an_error(
+    warehouse: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # duckdb names no catalog in its tables; a bigquery project or a snowflake database would be returned here
+    monkeypatch.setattr(DuckDbSqlClient, "catalog_name", lambda self, quote=True, casefold=True: "analytics")
+
+    with pytest.raises(
+        ValueError,
+        match="Relation marts_prod.marts.Orders is in 'marts_prod', but warehouse 'duckdb' reads from 'analytics'",
+    ):
+        open_relation(
+            destination=dlt.destinations.duckdb(str(warehouse)), database="marts_prod", schema="marts", table="Orders"
+        )
 
 
 def test_first_run_reads_every_row_with_a_cursor_value(orders: Relation) -> None:
@@ -90,13 +109,12 @@ def test_loads_a_relation_incrementally_into_any_destination(tmp_path: Path, war
     def load() -> dict[str, int]:
         source = relation_source(
             warehouse={"type": "duckdb", "config": {"credentials": str(warehouse)}},
+            database="warehouse",
             schema="marts",
             table="Orders",
             chunk_size=2,
         )
-        source.resources["Orders"].apply_hints(
-            incremental=build_incremental({"cursor_path": "id", "last_value_func": "max"})
-        )
+        source.resources["Orders"].apply_hints(incremental={"cursor_path": "id"})
         pipeline = dlt.pipeline(
             pipeline_name="reverse_etl__orders",
             pipelines_dir=tempfile.mkdtemp(dir=tmp_path),
@@ -123,6 +141,7 @@ def test_loads_the_declared_columns_without_an_incremental(tmp_path: Path, wareh
 
     source = relation_source(
         warehouse={"type": "duckdb", "config": {"credentials": str(warehouse)}},
+        database="warehouse",
         schema="marts",
         table="Orders",
         columns=["Amount"],

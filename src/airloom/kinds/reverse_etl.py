@@ -57,6 +57,7 @@ def build_reverse_etl_dag(*, spec: ReverseEtlSpec, project: Project, path: Path)
                 source=RELATION_SOURCE,
                 source_kwargs={
                     "warehouse": warehouse,
+                    "database": relation.database,
                     "schema": relation.schema,
                     "table": relation.alias,
                     "columns": model_spec.columns,

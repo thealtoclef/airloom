@@ -81,6 +81,7 @@ def test_spec_files_are_listed_only_by_airloom() -> None:
         (lambda s: s.replace("source: demo", "source: nope"), "Source 'nope' is not declared in the project file"),
         (lambda s: s.replace("bootstrap: users", "bootstrap: nope"), "Bootstrap table 'nope'"),
         (lambda s: s + "  :\n bad", "Invalid YAML"),
+        (lambda s: s.replace("dataset: demo", "dataset: demo\ndataset: shop"), "Duplicate key 'dataset'"),
         (lambda s: s.replace("  timezone: Asia/Ho_Chi_Minh\n", ""), "cron and timezone are set together"),
         (lambda s: s.replace("Asia/Ho_Chi_Minh", "Nope/Zone"), "Unknown timezone 'Nope/Zone'"),
         (lambda s: s.replace('"0 2 * * *"', '"every day"'), "Invalid cron 'every day'"),

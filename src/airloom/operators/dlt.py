@@ -37,8 +37,6 @@ def parse_refresh_mode(value: object) -> RefreshMode | None:
 
 
 SECRETS = TypeAdapter(dict[str, SecretRef])
-# dlt takes the function itself; a spec names it
-LAST_VALUE_FUNCS = {"max": max, "min": min}
 
 
 def derive_asset_uri(*, destination: Mapping[str, Any], dataset: str, table: str) -> str:
@@ -53,13 +51,6 @@ def check_adapters(adapters: Mapping[str, Any]) -> None:
 
     if unknown := sorted(name for name in adapters if not hasattr(dlt_adapters, f"{name}_adapter")):
         raise ValueError(f"dlt has no adapters {unknown}")
-
-
-def build_incremental(arguments: Mapping[str, Any]) -> Any:
-    import dlt
-
-    options: dict[str, Any] = {name: value for name, value in arguments.items() if name != "last_value_func"}
-    return dlt.sources.incremental(last_value_func=LAST_VALUE_FUNCS[arguments["last_value_func"]], **options)
 
 
 def resolve_secret(ref: Mapping[str, Any]) -> Any:
@@ -176,10 +167,8 @@ class DltResourceOperator(BaseOperator):
             setattr(source, name, value)
         resource = source.resources[self.table]
         if self.hints:
-            hints = dict(self.hints)
-            if "incremental" in hints:
-                hints["incremental"] = build_incremental(hints["incremental"])
-            resource.apply_hints(**hints)
+            # dlt takes the incremental as its arguments, `last_value_func` by name included
+            resource.apply_hints(**self.hints)
         for name, arguments in self.adapters.items():
             getattr(adapters, f"{name}_adapter")(resource, **arguments)
         return source

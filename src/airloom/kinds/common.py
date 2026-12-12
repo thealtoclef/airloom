@@ -12,8 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from airflow.sdk import DAG, Asset, AssetOrTimeSchedule, BaseOperator, CronTriggerTimetable, Param
 from airflow.sdk.definitions._internal.types import NOTSET
 from airflow.sdk.definitions.param import ParamsDict
-from airflow.sdk.exceptions import ParamValidationError
-from croniter import croniter
+from airflow.sdk.exceptions import AirflowTimetableInvalid, ParamValidationError
 
 from airloom.errors import AirloomError
 from airloom.project import Project, resolve_inside
@@ -144,10 +143,14 @@ def build_schedule(*, spec: DagSpecBase, path: Path) -> Any:
         raise AirloomError(
             path=path, message=f"Unknown timezone {schedule.timezone!r}", key=("schedule", "timezone")
         ) from exc
-    # the same check Airflow applies to a cron timetable, which the SDK class does not run at build time
-    if not croniter.is_valid(schedule.cron):
-        raise AirloomError(path=path, message=f"Invalid cron {schedule.cron!r}", key=("schedule", "cron"))
     timetable = CronTriggerTimetable(schedule.cron, timezone=schedule.timezone)
+    # airflow validates a timetable when it bags the DAG; validating here puts the error on the cron's line
+    try:
+        timetable.validate()
+    except AirflowTimetableInvalid as exc:
+        raise AirloomError(
+            path=path, message=f"Invalid cron {schedule.cron!r}: {exc}", key=("schedule", "cron")
+        ) from exc
     if not assets:
         return timetable
     return AssetOrTimeSchedule(timetable=timetable, assets=assets)
