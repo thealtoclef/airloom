@@ -4,6 +4,9 @@ Partially superseded by
 [0024](0024-destinations-are-named-in-the-project-file-and-their-asset-uris-are-derived.md): the project file names
 destinations instead of holding environments.
 
+Partially superseded by
+[0025](0025-connections-are-named-once-and-a-spec-gives-each-its-role.md): `sources` are connections, each with its own config.
+
 A bundle had three kinds of shared file: `airloom.yaml` registered environment names, defaults sets by file and
 aliases; each defaults set was a file under `defaults/`; each environment's values were a file under `envs/`. A
 reader followed three files and a registry entry to see what a spec gets, and a new environment or defaults set

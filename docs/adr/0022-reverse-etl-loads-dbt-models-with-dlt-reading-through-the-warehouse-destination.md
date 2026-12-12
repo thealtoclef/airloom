@@ -1,5 +1,9 @@
 # Reverse ETL loads dbt models with dlt, reading through the warehouse's dlt destination
 
+Partially superseded by
+[0025](0025-connections-are-named-once-and-a-spec-gives-each-its-role.md): reverse ETL is a `kind: dlt` spec whose source is a
+connection that holds relations; `relation_source` reads them as decided here.
+
 Reverse ETL copies tables dbt built to the systems that act on them: an application database, a search index, a
 SaaS API, files. It is a load like any other, with a dbt model as its source, so it should keep what `kind: dlt`
 gives a load: one task per table, its own pipeline and incremental state, any dlt destination with its hints and

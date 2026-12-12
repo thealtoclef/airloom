@@ -1,5 +1,9 @@
 # Destinations are named in the project file, and their tables' asset URIs are derived
 
+Partially superseded by
+[0025](0025-connections-are-named-once-and-a-spec-gives-each-its-role.md): destinations are connections, named under
+`connections`, and `warehouse` is `connection` in `kind: dbt` and `source` in a load.
+
 Supersedes the declared `asset_uri` template of
 [0012](0012-a-destination-is-a-dlt-reference-and-its-asset-uri-is-declared.md) and the environments of
 [0023](0023-a-project-is-one-file-with-its-defaults-sets-and-environments.md).

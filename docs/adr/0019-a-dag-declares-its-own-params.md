@@ -32,7 +32,7 @@ params:
 - Each entry becomes an Airflow `Param`. An entry without `default` must be given at trigger time, which only a
   DAG without a `schedule` allows; a default must match its schema.
 - A name a kind sets itself (`refresh`, `full_refresh`) is an error.
-- A kind whose operators take typed arguments (`kind: dlt`, `kind: reverse_etl`) builds its DAG with
+- A kind whose operators take typed arguments (`kind: dlt`) builds its DAG with
   `render_template_as_native_obj=True`, so a param keeps its JSON type when a template passes it on. `kind: dbt`
   renders templates as strings: Cosmos and Kubernetes take environment values and dbt flags as strings, and dbt
   vars are rendered into the command line either way.
