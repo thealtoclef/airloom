@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +43,8 @@ class LoadTask:
     source: str
     source_kwargs: Mapping[str, Any]
     table_spec: TableSpec
-    source_secrets: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    # the dlt config section the source reads its config and secrets under; None for its own
+    source_section: str | None = None
     inlets: Sequence[Asset] = ()
 
 
@@ -82,12 +83,17 @@ def derive_source_tasks(*, spec: DltSpec, connection: ConnectionSpec, project: P
                 message="Columns are read from a connection's relations only; a dlt source's resource yields its own",
                 key=("tables", name, "columns"),
             )
+    from dlt.extract.reference import SourceFactory
+
     try:
-        import_attribute(connection.type)
+        factory = import_attribute(connection.type)
     except (ImportError, AttributeError) as exc:
         raise AirloomError(
             path=path, message=f"Cannot import source {connection.type!r}: {exc}", key=("source",)
         ) from exc
+    if not isinstance(factory, SourceFactory):
+        # only a dlt source factory takes the config section its secrets are read under
+        raise AirloomError(path=path, message=f"Source {connection.type!r} is not a @dlt.source", key=("source",))
     source_kwargs = merge_connection_values(
         connection_name=spec.source,
         field="source_kwargs",
@@ -95,17 +101,6 @@ def derive_source_tasks(*, spec: DltSpec, connection: ConnectionSpec, project: P
         spec_values=spec.source_kwargs,
         path=path,
     )
-    source_secrets = merge_connection_values(
-        connection_name=spec.source,
-        field="source_secrets",
-        connection_values={name: ref.model_dump() for name, ref in connection.secrets.items()},
-        spec_values={name: ref.model_dump() for name, ref in spec.source_secrets.items()},
-        path=path,
-    )
-    if both := sorted(set(source_kwargs) & set(source_secrets)):
-        raise AirloomError(
-            path=path, message=f"Source arguments {both} are both values and secrets of the source", key=("source",)
-        )
     return [
         LoadTask(
             task_id=table,
@@ -113,7 +108,7 @@ def derive_source_tasks(*, spec: DltSpec, connection: ConnectionSpec, project: P
             pipeline_name=derive_pipeline_name(source_name=spec.source, table=table),
             source=connection.type,
             source_kwargs=source_kwargs,
-            source_secrets=source_secrets,
+            source_section=spec.source,
             table_spec=table_spec,
         )
         for table, table_spec in spec.tables.items()
@@ -149,12 +144,6 @@ def derive_relation_tasks(*, spec: DltSpec, project: Project, path: Path) -> lis
     A task per relation read out of a destination connection: a dbt model from the manifest, or a table of the
     dataset; its inlet is the relation's asset.
     """
-    if spec.source_secrets:
-        raise AirloomError(
-            path=path,
-            message=f"Connection {spec.source!r} is read with its own credentials and takes no source_secrets",
-            key=("source_secrets",),
-        )
     try:
         args = RelationsArgs.model_validate(spec.source_kwargs)
     except ValidationError as exc:
@@ -225,7 +214,7 @@ def build_dlt_dag(*, spec: DltSpec, project: Project, path: Path) -> DAG:
                 source_kwargs=task.source_kwargs,
                 table=task.table,
                 pipeline_name=task.pipeline_name,
-                source_secrets=task.source_secrets,
+                source_section=task.source_section,
                 destination={"name": spec.destination, **destination.model_dump()},
                 dataset_name=spec.dataset,
                 hints=dump_settings(task.table_spec.hints),

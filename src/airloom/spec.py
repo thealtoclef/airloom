@@ -77,36 +77,22 @@ class NamedDestination(DestinationSpec):
     name: Identifier
 
 
-class EnvSecret(StrictModel):
-    """A worker environment variable, read in `execute()`."""
-
-    env: str = Field(min_length=1)
-
-
-class AirflowConnectionSecret(StrictModel):
-    """One field of an Airflow Connection, read through the Task SDK in `execute()`."""
-
-    airflow_connection: str = Field(min_length=1)
-    field: Literal["login", "password", "host", "port", "schema"]
-
-
-SecretRef = EnvSecret | AirflowConnectionSecret
-
-
 class ConnectionSpec(StrictModel):
     """
     A system specs read from or write to, by its dlt `type` and the `config` dlt takes for it; a spec gives it its
     role.
 
-    A `type` that is an import path (`module:attribute`) is a dlt source, called with `config` and `secrets` as its
-    arguments. Any other `type` is a dlt destination type, built with `config` as its factory's arguments and
-    `staging` as its staging destination; its tables' asset URIs are derived from `type` and `config`, and a
-    destination that holds relations can also be read from.
+    A `type` that is an import path (`module:attribute`) is a `@dlt.source`, called with `config` as its arguments
+    and the connection's name as its config section. Any other `type` is a dlt destination type, built with
+    `config` as its factory's arguments and `staging` as its staging destination; its tables' asset URIs are
+    derived from `type` and `config`, and a destination that holds relations can also be read from.
+
+    airloom resolves no secret: dlt reads a connection's secrets from its own providers, under the connection's
+    name (`SOURCES__<NAME>__...`, `DESTINATION__<NAME>__...`).
     """
 
     type: str = Field(min_length=1)
     config: dict[str, Any] = Field(default_factory=dict)
-    secrets: dict[Identifier, SecretRef] = Field(default_factory=dict)
     staging: StagingSpec | None = None
 
     @property
@@ -118,7 +104,7 @@ class ProjectFile(StrictModel):
     """
     `airloom.yaml`: the connections and callables specs name, and the defaults sets they opt into.
 
-    A destination connection's name is also its dlt destination name, the config section its secrets are read from.
+    A connection's name is also its dlt config section, which dlt reads its secrets under.
     """
 
     connections: dict[Identifier, ConnectionSpec] = Field(default_factory=dict)
@@ -218,7 +204,6 @@ class DltSpec(DagSpecBase):
     kind: Literal["dlt"]
     source: Identifier
     source_kwargs: dict[str, Any] = Field(default_factory=dict)
-    source_secrets: dict[Identifier, SecretRef] = Field(default_factory=dict)
     source_settings: SourceSettings | None = None
     destination: Identifier
     dataset: Identifier

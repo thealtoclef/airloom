@@ -34,10 +34,9 @@ def test_dlt_dag_has_a_refresh_param_rendered_natively(dagbag: DagBag) -> None:
     assert {t.refresh for t in dag.tasks} == {"{{ params.refresh }}"}
 
 
-def test_secrets_are_passed_as_references(dagbag: DagBag) -> None:
-    assert {t.task_id: t.source_secrets for t in dagbag.dags["dlt__demo"].tasks} == {
-        table: {"api_token": {"env": "AIRLOOM_DEMO_TOKEN"}} for table in ("users", "user_details", "orders")
-    }
+def test_a_source_reads_its_secrets_under_its_connections_name(dagbag: DagBag) -> None:
+    # dlt resolves them itself, as SOURCES__DEMO__<ARGUMENT>
+    assert {t.source_section for t in dagbag.dags["dlt__demo"].tasks} == {"demo"}
 
 
 def test_dlt_config_combines_the_spec_and_its_defaults_set(dagbag: DagBag) -> None:
@@ -72,7 +71,7 @@ def test_unimportable_source_is_an_import_error_on_the_spec(tmp_path: Path) -> N
 RELATIONS_SPEC = "dags/demo/reverse_etl__demo.airloom.yaml"
 
 
-def test_a_source_connection_gives_its_config_and_secrets_as_arguments(tmp_path: Path) -> None:
+def test_a_source_connection_gives_its_config_as_arguments(tmp_path: Path) -> None:
     bundle = copy_bundle(tmp_path)
     rewrite(
         bundle / "airloom.yaml",
@@ -84,22 +83,40 @@ def test_a_source_connection_gives_its_config_and_secrets_as_arguments(tmp_path:
 
     assert task.source == "airloom_demo.sources:demo_source"
     assert task.source_kwargs == {"base_url": "https://api.example"}
-    assert task.source_secrets == {"api_token": {"env": "AIRLOOM_DEMO_TOKEN"}}
 
 
 @pytest.mark.parametrize(
     ("old", "new", "expected"),
     [
         (
-            "source: demo\n",
-            "source: demo\nsource_secrets: {api_token: {env: OTHER}}\n",
-            "11:29: source_secrets keys ['api_token'] are set in both the spec and connection 'demo'",
+            "    type: airloom_demo.sources:demo_source\n",
+            "    type: airloom_demo.sources:demo_source\n    config: {api_token: x}\n",
+            "11:28: source_kwargs keys ['api_token'] are set in both the spec and connection 'demo'",
         ),
         (
-            "source: demo\n",
-            "source: demo\nsource_kwargs: {api_token: x}\n",
-            "10:9: Source arguments ['api_token'] are both values and secrets of the source",
+            "    type: airloom_demo.sources:demo_source\n",
+            "    type: airloom_demo.alerts:on_failure\n",
+            "10:9: Source 'airloom_demo.alerts:on_failure' is not a @dlt.source",
         ),
+    ],
+)
+def test_a_source_connection_is_a_dlt_source_whose_config_the_spec_adds_to(
+    tmp_path: Path, old: str, new: str, expected: str
+) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(bundle / "airloom.yaml", old=old, new=new)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="source: demo\n",
+        new="source: demo\nsource_kwargs: {api_token: y}\n",
+    )
+
+    assert expected in load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
         ("  users: {}", "  users: {columns: [id]}", "17:20: Columns are read from a connection's relations only"),
         ("destination: warehouse", "destination: demo", "13:14: Connection 'demo' is a dlt source"),
         ("source: demo", "source: lake", "10:9: Connection 'lake' is not declared in the project file"),
@@ -185,7 +202,6 @@ def test_a_datasets_tables_are_read_by_name(tmp_path: Path) -> None:
             "  manifest: dbt/manifests/demo.json\n  dataset: marts",
             "7:3: A connection read for its relations names them by a manifest or a dataset, one of the two",
         ),
-        ("dataset: crm", "dataset: crm\nsource_secrets: {x: {env: X}}", "takes no source_secrets"),
     ],
 )
 def test_an_invalid_relations_read_is_an_import_error_on_it(tmp_path: Path, old: str, new: str, expected: str) -> None:

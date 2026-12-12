@@ -74,7 +74,7 @@ def deployment(tmp_path_factory: pytest.TempPathFactory, dbt_executable: Path) -
         "AIRFLOW_HOME": str(root / "home"),
         "AIRFLOW__CORE__DAGS_FOLDER": str(bundle),
         "PYTHONPATH": str(SOURCES),
-        "AIRLOOM_DEMO_TOKEN": "demo-token",
+        "SOURCES__DEMO__API_TOKEN": "demo-token",
         "AIRLOOM_DEMO_DUCKDB": str(warehouse),
         "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
     }

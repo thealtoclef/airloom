@@ -23,8 +23,6 @@ defaults:
 connections:
   demo:
     type: airloom_demo.sources:demo_source
-    secrets:
-      api_token: {env: AIRLOOM_DEMO_TOKEN}
   warehouse:
     type: duckdb
     config: {credentials: /tmp/airloom/warehouse.duckdb}

@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import re
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from dlt.common.configuration.exceptions import ConfigFieldMissingException
 
-from airloom.operators.dlt import DltResourceOperator, resolve_secret
+from airloom.operators.dlt import DltResourceOperator
 
 BIGQUERY = {"name": "lake", "type": "bigquery", "config": {"project_id": "analytics", "location": "asia-southeast1"}}
 
@@ -67,11 +67,6 @@ def test_a_sink_keeps_no_table_so_its_task_has_no_outlet() -> None:
         ({"destination": {**BIGQUERY, "project_id": "x"}}, "Extra inputs are not permitted"),
         ({"destination": {**BIGQUERY, "config": {}}}, "Destination type 'bigquery' needs its project_id"),
         ({"destination": {**BIGQUERY, "staging": {"config": {}}}}, "staging.type"),
-        ({"source_secrets": {"token": {"env": "A", "airflow_connection": "b"}}}, "Extra inputs are not permitted"),
-        (
-            {"source_kwargs": {"token": "x"}, "source_secrets": {"token": {"env": "TOKEN"}}},
-            "Source arguments ['token'] are in both source_kwargs and source_secrets",
-        ),
         ({"dlt_config": {"load.raise_on_failed_jobs": False}}, "set by the operator itself"),
         ({"hints": {"primary_key": ["id"], "unknown": 1}}, "Extra inputs are not permitted"),
         ({"source_settings": {"max_table_nesting": -1}}, "greater than or equal to 0"),
@@ -85,31 +80,22 @@ def test_invalid_arguments_fail_on_construction(overrides: dict[str, Any], messa
         build_operator(**overrides)
 
 
-def test_env_secret_is_read_at_execution(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SHOP_TOKEN", "s3cret")
-    assert resolve_secret({"env": "SHOP_TOKEN"}) == "s3cret"
+def test_the_source_reads_its_secrets_in_its_section(monkeypatch: pytest.MonkeyPatch) -> None:
+    # dlt resolves the secret from its own providers, here the environment, under the section it is given
+    monkeypatch.setenv("SOURCES__SHOP_A__API_TOKEN", "token-a")
+    monkeypatch.delenv("SOURCES__API_TOKEN", raising=False)
 
+    source = build_operator(source_section="shop_a").build_source()
 
-def test_missing_env_secret_fails_naming_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("SHOP_TOKEN", raising=False)
-    with pytest.raises(ValueError, match="Environment variable 'SHOP_TOKEN' is not set"):
-        resolve_secret({"env": "SHOP_TOKEN"})
-
-
-def test_airflow_connection_secret_reads_one_field(monkeypatch: pytest.MonkeyPatch) -> None:
-    from airflow.sdk import Connection
-
-    monkeypatch.setattr(Connection, "get", lambda conn_id: SimpleNamespace(password=f"{conn_id}-pw", login=None))
-
-    assert resolve_secret({"airflow_connection": "shop_api", "field": "password"}) == "shop_api-pw"
-    with pytest.raises(ValueError, match="Airflow Connection 'shop_api' has no login"):
-        resolve_secret({"airflow_connection": "shop_api", "field": "login"})
+    assert source.section == "shop_a"
+    with pytest.raises(ConfigFieldMissingException, match="api_token"):
+        build_operator(source_section="shop_b").build_source()
 
 
 def test_source_gets_its_settings_and_the_tables_hints(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("AIRLOOM_DEMO_TOKEN", "token")
+    monkeypatch.setenv("SOURCES__DEMO__API_TOKEN", "token")
     operator = build_operator(
-        source_secrets={"api_token": {"env": "AIRLOOM_DEMO_TOKEN"}},
+        source_section="demo",
         source_settings={"max_table_nesting": 0},
         hints={"table_name": "shop_orders", "primary_key": ["id"], "write_disposition": "merge"},
         adapters={"bigquery": {"partition": "created_at", "cluster": ["user_id"], "table_description": "Orders"}},

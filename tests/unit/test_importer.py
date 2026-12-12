@@ -175,7 +175,7 @@ def test_a_connection_airloom_cannot_locate_is_an_error_at_its_line_for_every_sp
         "dags/demo/reverse_etl__demo.airloom.yaml",
     ]
     assert all(
-        "airloom.yaml:32:5: airloom has no asset URI convention for destination type 'weaviate'" in error
+        "airloom.yaml:30:5: airloom has no asset URI convention for destination type 'weaviate'" in error
         for error in errors.values()
     )
 
@@ -196,7 +196,7 @@ def test_a_connection_airloom_cannot_locate_is_an_error_at_its_line_for_every_sp
         (
             "    config: {credentials: /tmp/airloom/apps.duckdb}",
             "    config: {credentials: /tmp/airloom/apps.duckdb}\n    secrets: {password: {env: X}}",
-            "airloom.yaml:34:14: A dlt destination's secrets are read by dlt from its config section",
+            "airloom.yaml:32:14: connections.apps.secrets: Extra inputs are not permitted",
         ),
     ],
 )

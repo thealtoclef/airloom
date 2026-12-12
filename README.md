@@ -58,10 +58,8 @@ dbt/profiles.yml
 # airloom.yaml
 connections:                   # every system specs read or write, named once; a spec gives it its role
   shop:
-    type: my_sources.shop:shop_source   # an import path: a dlt source, called with config and secrets
-    config: {store: main}
-    secrets:                   # resolved on the worker when the task runs
-      api_token: {env: SHOP_API_TOKEN}   # or {airflow_connection: shop_api, field: password}
+    type: my_sources.shop:shop_source   # an import path: a @dlt.source, called with config
+    config: {store: main}               # api_token from SOURCES__SHOP__API_TOKEN
   warehouse:
     type: bigquery             # anything else: a dlt destination type; the name is its dlt destination name
     config: {project_id: my-project, location: EU}
@@ -104,7 +102,7 @@ defaults: ingest
 schedule:
   cron: "0 2 * * *"
   timezone: Europe/Berlin
-source: shop                   # its config and secrets are the source's arguments; source_kwargs add to them
+source: shop                   # its config is the source's arguments; source_kwargs add to them
 destination: warehouse         # its staging comes with it; tables are assets bigquery://my-project/shop/<table>
 dataset: shop
 tables:
@@ -176,6 +174,7 @@ tasks:
     uses: airloom.operators.dlt.DltResourceOperator
     with:
       source: my_sources.shop:shop_source
+      source_section: shop     # the dlt config section its secrets are read under
       table: orders
       pipeline_name: shop__orders
       destination:
@@ -207,6 +206,19 @@ airloom schema schemas/       # JSON Schemas for editors: airloom.yaml and specs
 `file:line:column: message`, and exits non-zero on any error. `plan` builds the bundle at a git ref and in the
 working tree and prints, as Markdown for a PR comment, every DAG that changes, including through shared files, as a
 diff of Airflow's serialized DAG. Neither needs secrets.
+
+## Secrets
+
+airloom reads no secret. Each tool resolves its own, so any store works without airloom code:
+
+- dlt reads a connection's secrets under the connection's name, `SOURCES__<NAME>__<ARGUMENT>` and
+  `DESTINATION__<NAME>__CREDENTIALS__...`, from any of its config providers: environment variables, Airflow
+  Variables (`dlt_secrets_toml`), Google or AWS secret managers, or a provider plugin.
+- dbt reads `env_var()` in the bundle's `profiles.yml`.
+- Airflow reads its Connections and Variables through its secrets backend, Vault included.
+
+Put secrets into the workers' environment (Kubernetes Secrets, External Secrets, a Vault agent) and dlt and dbt
+both read them.
 
 ## Deploying
 

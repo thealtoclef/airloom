@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import os
 import tempfile
 from collections.abc import Mapping
 from typing import Any, Literal, get_args
 
-from airflow.sdk import Asset, BaseOperator, Connection
-from pydantic import TypeAdapter
+from airflow.sdk import Asset, BaseOperator
 
 from airloom.assets import locate_destination
-from airloom.spec import NamedDestination, SecretRef, SourceSettings, TableHints
+from airloom.spec import NamedDestination, SourceSettings, TableHints
 
 # progress goes to stdout, which the Airflow 3 task supervisor captures into the task log
 PROGRESS_LOG_SECONDS = 30
@@ -37,25 +35,11 @@ def parse_refresh_mode(value: object) -> RefreshMode | None:
     raise ValueError(f"Refresh {value!r} is not one of {list(REFRESH_MODES)}")
 
 
-SECRETS = TypeAdapter(dict[str, SecretRef])
-
-
 def check_adapters(adapters: Mapping[str, Any]) -> None:
     from dlt.destinations import adapters as dlt_adapters
 
     if unknown := sorted(name for name in adapters if not hasattr(dlt_adapters, f"{name}_adapter")):
         raise ValueError(f"dlt has no adapters {unknown}")
-
-
-def resolve_secret(ref: Mapping[str, Any]) -> Any:
-    if "env" in ref:
-        if ref["env"] not in os.environ:
-            raise ValueError(f"Environment variable {ref['env']!r} is not set")
-        return os.environ[ref["env"]]
-    value = getattr(Connection.get(ref["airflow_connection"]), ref["field"])
-    if value is None:
-        raise ValueError(f"Airflow Connection {ref['airflow_connection']!r} has no {ref['field']}")
-    return value
 
 
 class DltResourceOperator(BaseOperator):
@@ -69,7 +53,8 @@ class DltResourceOperator(BaseOperator):
     task has none. It is derived in the constructor, so the operator emits its asset even where outlets cannot be declared (native YAML Dags).
 
     `destination` is a dlt destination type and its factory's arguments under `name`, the destination name dlt
-    reads its config and secrets under.
+    reads its config and secrets under. `source_section` is the config section the source reads its config and
+    secrets under, its own when unset. Secrets are dlt's to resolve, from any of its config providers.
     """
 
     ui_color = "#c6e2ff"
@@ -84,7 +69,7 @@ class DltResourceOperator(BaseOperator):
         destination: Mapping[str, Any],
         dataset_name: str,
         source_kwargs: Mapping[str, Any] | None = None,
-        source_secrets: Mapping[str, Mapping[str, Any]] | None = None,
+        source_section: str | None = None,
         hints: Mapping[str, Any] | None = None,
         adapters: Mapping[str, Mapping[str, Any]] | None = None,
         source_settings: Mapping[str, Any] | None = None,
@@ -93,10 +78,7 @@ class DltResourceOperator(BaseOperator):
         **kwargs: Any,
     ) -> None:
         destination = NamedDestination.model_validate(destination).model_dump()
-        source_secrets = {k: v.model_dump() for k, v in SECRETS.validate_python(source_secrets or {}).items()}
         source_kwargs = dict(source_kwargs or {})
-        if both := sorted(set(source_kwargs) & set(source_secrets)):
-            raise ValueError(f"Source arguments {both} are in both source_kwargs and source_secrets")
         hints = TableHints.model_validate(hints or {}).model_dump(exclude_none=True)
         adapters = {name: dict(arguments) for name, arguments in (adapters or {}).items()}
         check_adapters(adapters)
@@ -118,7 +100,7 @@ class DltResourceOperator(BaseOperator):
         self.destination = destination
         self.dataset_name = dataset_name
         self.source_kwargs = source_kwargs
-        self.source_secrets = source_secrets
+        self.source_section = source_section
         self.hints = hints
         self.adapters = adapters
         self.source_settings = source_settings
@@ -150,13 +132,15 @@ class DltResourceOperator(BaseOperator):
         return {"pipeline_name": self.pipeline_name, "loads_ids": list(load_info.loads_ids)}
 
     def build_source(self) -> Any:
-        """Call the source with its arguments and secrets, select the table, then apply settings and hints."""
+        """Call the source with its arguments in its section, select the table, then apply settings and hints."""
         from dlt.destinations import adapters
 
         from airloom.project import import_attribute
 
-        secrets = {name: resolve_secret(ref) for name, ref in self.source_secrets.items()}
-        source = import_attribute(self.source)(**self.source_kwargs, **secrets)
+        factory = import_attribute(self.source)
+        if self.source_section is not None:
+            factory = factory.with_args(section=self.source_section)
+        source = factory(**self.source_kwargs)
         source = source.with_resources(self.table).clone(with_name=self.pipeline_name)
         for name, value in self.source_settings.items():
             setattr(source, name, value)

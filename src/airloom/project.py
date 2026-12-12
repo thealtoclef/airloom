@@ -68,9 +68,6 @@ def check_connection(connection: ConnectionSpec) -> tuple[str, Key] | None:
             return f"Source type {connection.type!r} is not an import path (module:attribute)", ("type",)
         if connection.staging is not None:
             return "A dlt source has no staging; staging is a destination's", ("staging",)
-    elif connection.secrets:
-        # dlt reads a destination's secrets from its own config section, named after the connection
-        return "A dlt destination's secrets are read by dlt from its config section, not from secrets", ("secrets",)
     return None
 
 
