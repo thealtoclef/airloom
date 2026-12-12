@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 from airflow.dag_processing.dagbag import DagBag
 
 from tests._helpers import copy_bundle, load_dagbag, rewrite
-from tests.conftest import BUNDLE
+from tests.conftest import BUNDLE, IMPORTER_CONFIGS, YAML_IMPORTER_CONFIGS
 
 
 def test_bundle_has_no_import_errors(dagbag: DagBag) -> None:
@@ -17,7 +18,6 @@ def test_bundle_has_no_import_errors(dagbag: DagBag) -> None:
         "consumer__demo_orders",
         "dbt__demo",
         "dlt__demo",
-        "native__dlt_orders",
         "reverse_etl__demo",
     ]
 
@@ -43,16 +43,6 @@ def test_importer_kwargs_arrive() -> None:
     assert airloom.supported_extensions == [".airloom.yaml"]
 
 
-def test_path_routing_sees_only_the_last_suffix() -> None:
-    """Airflow's path-based lookup uses `Path.suffix`; DagBag routes by listing, so this is harmless."""
-    from airflow.sdk.importers.base import get_importer_registry, reset_importer_registry
-    from airflow.sdk.importers.yaml_importer import YamlDagImporter
-
-    reset_importer_registry()
-    importer = get_importer_registry("airloom-test").get_importer(BUNDLE / "dags/demo/dlt__demo.airloom.yaml")
-    assert isinstance(importer, YamlDagImporter)
-
-
 def test_spec_files_are_listed_only_by_airloom() -> None:
     from airflow.dag_processing.bundles.local import LocalDagBundle
     from airflow.sdk.importers.base import get_importer_registry, reset_importer_registry
@@ -67,7 +57,6 @@ def test_spec_files_are_listed_only_by_airloom() -> None:
         "dags/demo/consumer.py": "PythonDagImporter",
         "dags/demo/dbt__demo.airloom.yaml": "AirloomDagImporter",
         "dags/demo/dlt__demo.airloom.yaml": "AirloomDagImporter",
-        "dags/demo/native_dlt.yaml": "YamlDagImporter",
         "dags/demo/reverse_etl__demo.airloom.yaml": "AirloomDagImporter",
     }
 
@@ -102,7 +91,7 @@ def test_broken_spec_is_an_import_error_on_that_file(tmp_path: Path, mutation, e
     assert list(bag.import_errors) == ["dags/demo/dlt__demo.airloom.yaml"]
     assert expected in bag.import_errors["dags/demo/dlt__demo.airloom.yaml"]
     assert "dlt__demo" not in bag.dags
-    assert {"dbt__demo", "consumer__demo_orders", "native__dlt_orders"} <= set(bag.dags)
+    assert {"dbt__demo", "consumer__demo_orders"} <= set(bag.dags)
 
 
 @pytest.mark.parametrize(
@@ -141,22 +130,29 @@ def test_each_validation_error_gets_its_own_line(tmp_path: Path) -> None:
     ]
 
 
-def test_unsafe_discovery_also_hands_specs_to_yaml_importer() -> None:
+def test_airflows_yaml_importer_cannot_share_a_bundle_with_airloom(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """
-    Known limitation: with dag_discovery_safe_mode off, YamlDagImporter lists every `.yaml`,
-    including specs, and reports them as import errors. Keep safe mode on (the default).
+    Airflow 3.4's YAML importer lists every `.yaml` when safe mode is off, as on workers, so a worker loses the
+    spec's Dag to its import error. The README says so; when this fails, Airflow fixed it and the note can go.
     """
-    from airflow.dag_processing.bundles.local import LocalDagBundle
-    from airflow.sdk.importers.base import get_importer_registry, reset_importer_registry
+    from airflow.dag_processing.dagbag import BundleDagBag
+    from airflow.sdk.importers.base import reset_importer_registry
 
+    monkeypatch.setenv(
+        "AIRFLOW__DAG_PROCESSOR__DAG_IMPORTER_CONFIGS", json.dumps(IMPORTER_CONFIGS + YAML_IMPORTER_CONFIGS)
+    )
     reset_importer_registry()
-    bundle = LocalDagBundle(name="airloom-test", path=str(BUNDLE))
-    owners = [
-        type(importer).__name__
-        for importer, item in get_importer_registry("airloom-test").list_dag_definitions(bundle, safe_mode=False)
-        if repr(item).endswith("dlt__demo.airloom.yaml")
-    ]
-    assert sorted(owners) == ["AirloomDagImporter", "YamlDagImporter"]
+    bundle = copy_bundle(tmp_path)
+    spec = bundle / "dags/demo/reverse_etl__demo.airloom.yaml"
+
+    bag = BundleDagBag(dag_folder=spec, safe_mode=False, load_op_links=False, bundle_path=bundle, bundle_name="dags")
+
+    assert bag.dags == {}
+    assert "missing required key '$schema'" in bag.import_errors["dags/demo/reverse_etl__demo.airloom.yaml"]
+    monkeypatch.undo()
+    reset_importer_registry()
 
 
 def test_a_connection_airloom_cannot_locate_is_an_error_at_its_line_for_every_spec(tmp_path: Path) -> None:
@@ -218,3 +214,17 @@ def test_a_dlt_source_holds_no_relations_to_build(tmp_path: Path) -> None:
         "12:13: Connection 'demo' is a dlt source (airloom_demo.sources:demo_source), not a destination"
         in (load_dagbag(bundle).import_errors["dags/demo/dbt__demo.airloom.yaml"])
     )
+
+
+def test_a_worker_imports_one_spec_with_the_bundle_root_as_its_bundle(tmp_path: Path) -> None:
+    from airflow.dag_processing.dagbag import BundleDagBag
+    from airflow.sdk.importers.base import reset_importer_registry
+
+    bundle = copy_bundle(tmp_path)
+    spec = bundle / "dags/demo/reverse_etl__demo.airloom.yaml"
+    reset_importer_registry()
+
+    # as Airflow's task runner parses a task's Dag: the spec file as the folder, the bundle root as the bundle
+    bag = BundleDagBag(dag_folder=spec, safe_mode=False, load_op_links=False, bundle_path=bundle, bundle_name="dags")
+
+    assert (sorted(bag.dags), bag.import_errors) == (["reverse_etl__demo"], {})

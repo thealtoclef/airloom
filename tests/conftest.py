@@ -10,6 +10,8 @@ from pathlib import Path
 
 FIXTURES = Path(__file__).parent / "fixtures"
 BUNDLE = FIXTURES / "bundle"
+# airflow's own yaml dags, in a bundle of their own: its yaml importer cannot share a bundle with airloom's
+NATIVE_BUNDLE = FIXTURES / "native_bundle"
 SOURCES = FIXTURES / "sources"
 PROBES = Path(__file__).parent / "probes"
 
@@ -19,8 +21,8 @@ IMPORTER_CONFIGS = [
         "extensions": [".airloom.yaml"],
         "kwargs": {"project_file": "airloom.yaml"},
     },
-    {"classpath": "airflow.sdk.importers.yaml_importer.YamlDagImporter"},
 ]
+YAML_IMPORTER_CONFIGS = [{"classpath": "airflow.sdk.importers.yaml_importer.YamlDagImporter"}]
 
 AIRFLOW_ENV = {
     "AIRFLOW_HOME": tempfile.mkdtemp(prefix="airloom-airflow-home-"),

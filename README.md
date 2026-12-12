@@ -34,21 +34,23 @@ pip install "airloom[dlt,dbt]"
 `airloom[dlt]` installs dlt from PyPI with pyarrow (`dlt[parquet]`). To run a dlt fork that ships the same `dlt`
 package, install `airloom[dbt]`, the fork and pyarrow instead.
 
-Register the importer next to Airflow's YAML importer, on the Dag processor, the workers and the CLI:
+Register the importer on the Dag processor, the workers and the CLI:
 
 ```ini
 [dag_processor]
 dag_importer_configs = [
     {"classpath": "airloom.importer.AirloomDagImporter", "extensions": [".airloom.yaml"],
-     "kwargs": {"project_file": "airloom.yaml"}},
-    {"classpath": "airflow.sdk.importers.yaml_importer.YamlDagImporter"}
+     "kwargs": {"project_file": "airloom.yaml"}}
 ]
 
 [cosmos]
 enable_cache = False
 ```
 
-Keep `dag_discovery_safe_mode = True` (the default), otherwise the YAML importer also claims spec files.
+Airflow's own YAML Dag importer (`YamlDagImporter`, off by default) cannot share a bundle with airloom in Airflow
+3.4: workers parse with safe mode off, where it claims every `.yaml` file, specs included, so their tasks fail to
+find their Dag. To use both, give each its own bundle and register each importer only on its bundle, with the
+`importers` key of that bundle's entry in `dag_bundle_config_list`.
 
 ## A Dag bundle
 
@@ -169,7 +171,7 @@ tables:                        # each task's inlet is the model's asset
       incremental: {cursor_path: updated_at}   # pushed down as a WHERE, state kept by dlt
 ```
 
-The airloom operators also work in native Airflow YAML Dags:
+The airloom operators also work in native Airflow YAML Dags, in a bundle of their own (see above):
 
 ```yaml
 $schema: https://airflow.apache.org/schemas/dag/2026-10-30.json
@@ -212,6 +214,21 @@ airloom schema schemas/       # JSON Schemas for editors: airloom.yaml and specs
 working tree and prints, as Markdown for a PR comment, every DAG that changes, including through shared files, as a
 diff of Airflow's serialized DAG. Neither needs secrets.
 
+`schema` writes the JSON Schemas of `airloom.yaml` and of specs, generated from the pydantic models that validate
+them, so they always match the installed airloom. Map them in your editor for completion and inline errors, as
+in VS Code with the YAML extension (`.vscode/settings.json`):
+
+```json
+{
+  "yaml.schemas": {
+    "schemas/airloom.schema.json": "airloom.yaml",
+    "schemas/spec.schema.json": "*.airloom.yaml"
+  }
+}
+```
+
+Regenerate them after upgrading airloom.
+
 ## Secrets
 
 airloom reads no secret. Each tool resolves its own, so any store works without airloom code:
@@ -236,8 +253,7 @@ env:
   - name: AIRFLOW__DAG_PROCESSOR__DAG_IMPORTER_CONFIGS
     value: >-
       [{"classpath": "airloom.importer.AirloomDagImporter", "extensions": [".airloom.yaml"],
-        "kwargs": {"project_file": "airloom.yaml"}},
-       {"classpath": "airflow.sdk.importers.yaml_importer.YamlDagImporter"}]
+        "kwargs": {"project_file": "airloom.yaml"}}]
   - name: AIRFLOW__COSMOS__ENABLE_CACHE
     value: "False"
 ```

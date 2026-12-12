@@ -61,7 +61,6 @@ def deployment(tmp_path_factory: pytest.TempPathFactory, dbt_executable: Path) -
     warehouse = root / "warehouse.duckdb"
     rewrite(bundle / "airloom.yaml", old="/tmp/airloom/warehouse.duckdb", new=str(warehouse))
     rewrite(bundle / "airloom.yaml", old="/tmp/airloom/apps.duckdb", new=str(root / "apps.duckdb"))
-    rewrite(bundle / "dags/demo/native_dlt.yaml", old="/tmp/airloom/warehouse.duckdb", new=str(warehouse))
     # a failure should fail fast rather than wait out the defaults set's retry delay
     rewrite(bundle / "airloom.yaml", old="retries: 2", new="retries: 0")
     rewrite(bundle / "airloom.yaml", old="retries: 1", new="retries: 0")

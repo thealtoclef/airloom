@@ -32,8 +32,8 @@ class AirloomDagDefinition(FilesystemDagDefinition):
     """
     A spec file. Reports the full `.airloom.yaml` suffix.
 
-    Airflow routes by `Path.suffix`, which is only `.yaml`; reporting the double suffix keeps
-    the registry from handing these files to `YamlDagImporter` when both are configured.
+    Airflow routes by `Path.suffix`, which is only `.yaml`; reporting the double suffix keeps the
+    registry pairing a spec with this importer when an importer for `.yaml` is also registered.
     """
 
     @property
