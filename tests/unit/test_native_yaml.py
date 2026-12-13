@@ -1,4 +1,4 @@
-"""DltResourceOperator keeps its constructor-derived outlets in Airflow's own YAML Dags, in a bundle of their own."""
+"""DltSourceOperator keeps its constructor-derived outlets in Airflow's own YAML Dags, in a bundle of their own."""
 
 from __future__ import annotations
 
@@ -28,18 +28,19 @@ def round_trip_outlets(dag: object, task_id: str) -> list[str]:
     from airflow.serialization.serialized_objects import DagSerialization
 
     restored = DagSerialization.from_dict(DagSerialization.to_dict(dag))
-    return sorted(o.uri for o in restored.get_task(task_id).outlets)
+    return sorted(o.name for o in restored.get_task(task_id).outlets)
 
 
 def test_a_native_yaml_tasks_outlets_survive_serialization(monkeypatch: pytest.MonkeyPatch) -> None:
     bag = load_native_dagbag(NATIVE_BUNDLE, monkeypatch)
 
     assert bag.import_errors == {}
-    assert round_trip_outlets(bag.dags["native__dlt_orders"], "orders") == ["duckdb://warehouse/demo/orders"]
+    # the alias each table the task writes is emitted through
+    assert round_trip_outlets(bag.dags["native__dlt_orders"], "orders") == ["duckdb://warehouse/demo"]
 
 
 def test_a_specs_outlets_survive_serialization(dagbag: DagBag) -> None:
-    assert round_trip_outlets(dagbag.dags["dlt__demo"], "user_details") == ["duckdb://warehouse/demo/user_details"]
+    assert round_trip_outlets(dagbag.dags["dlt__demo"], "load_first") == ["duckdb://warehouse/demo"]
 
 
 def test_native_yaml_rejects_explicit_outlets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

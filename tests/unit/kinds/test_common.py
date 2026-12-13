@@ -45,7 +45,7 @@ def test_cron_and_assets_together_run_on_either(tmp_path: Path) -> None:
 def test_defaults_set_is_applied_explicitly(dagbag: DagBag) -> None:
     from airloom_demo.alerts import on_failure
 
-    task = dagbag.dags["dlt__demo"].get_task("users")
+    task = dagbag.dags["dlt__demo"].get_task("load_first")
     assert (task.retries, task.retry_delay, task.queue) == (2, timedelta(seconds=300), "ingest")
     assert task.owner == "data-platform"
     assert task.on_failure_callback == [on_failure]

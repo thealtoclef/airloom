@@ -1,29 +1,38 @@
-"""`kind: dlt` builds one task per table of a source, or read back out of a destination, each with its own pipeline and assets."""
+"""
+`kind: dlt` builds a first task that splits the source into dlt's groups of linked resources when the DAG runs and
+loads the first, then a task mapped over the others, each group under its own pipeline, emitting its tables' assets.
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from airflow.dag_processing.dagbag import DagBag
+from airflow.sdk import AssetAlias
 
 from tests._helpers import copy_bundle, load_dagbag, rewrite
 
 
-def test_dlt_spec_builds_one_task_per_table_with_its_outlet(dagbag: DagBag) -> None:
+def load_argument(dag: Any, name: str) -> tuple[Any, Any]:
+    """An argument of the first task and of the mapped task over the other groups, which must agree."""
+    return getattr(dag.get_task("load_first"), name), dag.get_task("load").partial_kwargs[name]
+
+
+def test_dlt_spec_builds_a_first_group_task_and_a_task_mapped_over_the_others(dagbag: DagBag) -> None:
     dag = dagbag.dags["dlt__demo"]
-    assert {t.task_id: [o.uri for o in t.outlets] for t in dag.tasks} == {
-        "users": ["duckdb://warehouse/demo/users"],
-        "user_details": ["duckdb://warehouse/demo/user_details"],
-        "orders": ["duckdb://warehouse/demo/orders"],
+    first, rest = dag.get_task("load_first"), dag.get_task("load")
+    assert rest.upstream_task_ids == {"load_first"}
+    # the groups are dlt's, found when the source is called: the spec lists resources only
+    assert first.resource_group == {
+        "users": {},
+        "user_details": {},
+        "orders": {"hints": {"primary_key": ["id"], "write_disposition": "merge"}},
     }
-    assert dag.get_task("orders").upstream_task_ids == {"users"}
-    assert dag.get_task("user_details").upstream_task_ids == {"users"}
-    assert {t.task_id: t.pipeline_name for t in dag.tasks} == {
-        "users": "demo__users",
-        "user_details": "demo__user_details",
-        "orders": "demo__orders",
-    }
+    assert first.pipeline_prefix == "demo"
+    assert rest.partial_kwargs["map_index_template"] == "{{ task.pipeline_name }}"
+    assert load_argument(dag, "outlets") == ([AssetAlias("duckdb://warehouse/demo")],) * 2
 
 
 def test_dlt_dag_has_a_refresh_param_rendered_natively(dagbag: DagBag) -> None:
@@ -31,17 +40,17 @@ def test_dlt_dag_has_a_refresh_param_rendered_natively(dagbag: DagBag) -> None:
     assert dag.params["refresh"] is None
     assert dag.params.get_param("refresh").schema["enum"] == [None, "drop_sources", "drop_resources", "drop_data"]
     assert dag.render_template_as_native_obj is True
-    assert {t.refresh for t in dag.tasks} == {"{{ params.refresh }}"}
+    assert load_argument(dag, "refresh") == ("{{ params.refresh }}",) * 2
 
 
 def test_a_source_reads_its_secrets_under_its_connections_name(dagbag: DagBag) -> None:
     # dlt resolves them itself, as SOURCES__DEMO__<ARGUMENT>
-    assert {t.source_section for t in dagbag.dags["dlt__demo"].tasks} == {"demo"}
+    assert load_argument(dagbag.dags["dlt__demo"], "source_section") == ("demo", "demo")
 
 
 def test_dlt_config_combines_the_spec_and_its_defaults_set(dagbag: DagBag) -> None:
-    configs = [t.dlt_config for t in dagbag.dags["dlt__demo"].tasks]
-    assert configs == [{"normalize.loader_file_format": "jsonl", "runtime.dlthub_telemetry": False}] * 3
+    config = {"normalize.loader_file_format": "jsonl", "runtime.dlthub_telemetry": False}
+    assert load_argument(dagbag.dags["dlt__demo"], "dlt_config") == (config, config)
 
 
 @pytest.mark.parametrize(("value", "mode"), [(None, None), ("drop_data", "drop_data")])
@@ -79,10 +88,10 @@ def test_a_source_connection_gives_its_config_as_arguments(tmp_path: Path) -> No
         new="    type: airloom_demo.sources:demo_source\n    config: {base_url: https://api.example}\n",
     )
 
-    task = load_dagbag(bundle).dags["dlt__demo"].get_task("users")
+    dag = load_dagbag(bundle).dags["dlt__demo"]
 
-    assert task.source == "airloom_demo.sources:demo_source"
-    assert task.source_kwargs == {"base_url": "https://api.example"}
+    assert load_argument(dag, "source") == ("airloom_demo.sources:demo_source",) * 2
+    assert load_argument(dag, "source_kwargs") == ({"base_url": "https://api.example"},) * 2
 
 
 @pytest.mark.parametrize(
@@ -117,7 +126,7 @@ def test_a_source_connection_is_a_dlt_source_whose_config_the_spec_adds_to(
 @pytest.mark.parametrize(
     ("old", "new", "expected"),
     [
-        ("  users: {}", "  users: {columns: [id]}", "17:20: Columns are read from a connection's relations only"),
+        ("  users: {}", "  users: {columns: [id]}", "16:20: Columns are read from a connection's relations only"),
         ("destination: warehouse", "destination: demo", "13:14: Connection 'demo' is a dlt source"),
         ("source: demo", "source: lake", "10:9: Connection 'lake' is not declared in the project file"),
     ],
@@ -131,44 +140,50 @@ def test_an_invalid_source_is_an_import_error_on_the_spec(tmp_path: Path, old: s
 
 def test_a_connections_dbt_models_are_read_by_name(dagbag: DagBag) -> None:
     dag = dagbag.dags["reverse_etl__demo"]
-    task = dag.get_task("user_orders")
-    assert sorted(dag.task_ids) == ["stg_orders", "user_orders"]
-    assert task.source == "airloom.sources.relation:relation_source"
-    assert task.table == "customer_orders"
-    assert task.pipeline_name == "warehouse__user_orders"
-    assert task.source_kwargs == {
+    first = dag.get_task("load_first")
+    assert first.source == "airloom.sources.relation:relation_source"
+    assert first.pipeline_prefix == "warehouse"
+    assert first.source_kwargs == {
         "destination": {
             "name": "warehouse",
             "type": "duckdb",
             "config": {"credentials": "/tmp/airloom/warehouse.duckdb"},
         },
-        "database": "warehouse",
-        "schema": "marts",
-        "table": "customer_orders",
-        "columns": ["user_id", "name", "orders"],
+        # a resource per model, named by the model, reading its relation
+        "relations": [
+            {
+                "name": "user_orders",
+                "database": "warehouse",
+                "schema": "marts",
+                "table": "customer_orders",
+                "columns": ["user_id", "name", "orders"],
+            },
+            {"name": "stg_orders", "database": "warehouse", "schema": "marts", "table": "stg_orders", "columns": None},
+        ],
         "chunk_size": 1000,
     }
 
 
-def test_a_task_reads_the_relations_asset_and_writes_the_tables(dagbag: DagBag) -> None:
+def test_the_tasks_read_the_relations_assets_and_emit_their_tables(dagbag: DagBag) -> None:
     dag = dagbag.dags["reverse_etl__demo"]
-    assets = {t.task_id: ([i.uri for i in t.inlets], [o.uri for o in t.outlets]) for t in dag.tasks}
-    assert assets == {
-        # a table_name hint renames the loaded table, and its asset
-        "user_orders": (["duckdb://warehouse/marts/customer_orders"], ["duckdb://apps/crm/customers"]),
-        "stg_orders": (["duckdb://warehouse/marts/stg_orders"], ["duckdb://apps/crm/stg_orders"]),
-    }
+    inlets = [
+        "duckdb://warehouse/marts/customer_orders",
+        "duckdb://warehouse/marts/stg_orders",
+    ]
+    assert [[i.uri for i in task_inlets] for task_inlets in load_argument(dag, "inlets")] == [inlets, inlets]
+    assert load_argument(dag, "outlets") == ([AssetAlias("duckdb://apps/crm")],) * 2
 
 
 def test_reading_relations_is_a_dlt_load_like_any_other(dagbag: DagBag) -> None:
     dag = dagbag.dags["reverse_etl__demo"]
-    task = dag.get_task("stg_orders")
     assert dag.params["refresh"] is None
-    assert task.refresh == "{{ params.refresh }}"
-    assert task.dataset_name == "crm"
-    assert task.dlt_config == {"runtime.dlthub_telemetry": False}
+    assert load_argument(dag, "refresh") == ("{{ params.refresh }}",) * 2
+    assert load_argument(dag, "dataset_name") == ("crm", "crm")
+    assert load_argument(dag, "dlt_config") == ({"runtime.dlthub_telemetry": False},) * 2
     # unset incremental arguments are left out, so dlt applies its own defaults
-    assert task.hints == {"incremental": {"cursor_path": "order_id", "row_order": "asc"}}
+    assert dag.get_task("load_first").resource_group["stg_orders"] == {
+        "hints": {"incremental": {"cursor_path": "order_id", "row_order": "asc"}}
+    }
 
 
 def test_a_datasets_tables_are_read_by_name(tmp_path: Path) -> None:
@@ -176,14 +191,16 @@ def test_a_datasets_tables_are_read_by_name(tmp_path: Path) -> None:
     rewrite(bundle / RELATIONS_SPEC, old="  manifest: dbt/manifests/demo.json", new="  dataset: marts")
     rewrite(bundle / RELATIONS_SPEC, old="  user_orders:\n", new="  customer_orders:\n")
 
-    task = load_dagbag(bundle).dags["reverse_etl__demo"].get_task("customer_orders")
+    first = load_dagbag(bundle).dags["reverse_etl__demo"].get_task("load_first")
 
-    assert {k: task.source_kwargs[k] for k in ("database", "schema", "table")} == {
+    assert first.source_kwargs["relations"][0] == {
+        "name": "customer_orders",
         "database": None,
         "schema": "marts",
         "table": "customer_orders",
+        "columns": ["user_id", "name", "orders"],
     }
-    assert [i.uri for i in task.inlets] == ["duckdb://warehouse/marts/customer_orders"]
+    assert first.inlets[0].uri == "duckdb://warehouse/marts/customer_orders"
 
 
 @pytest.mark.parametrize(
@@ -191,7 +208,7 @@ def test_a_datasets_tables_are_read_by_name(tmp_path: Path) -> None:
     [
         ("  stg_orders:\n", "  nope:\n", "22:5: Model 'nope' is not in the manifest"),
         ("  stg_orders:\n", "  int_orders:\n", "Model 'int_orders' is ephemeral and builds no relation to read"),
-        ("    columns: [user_id, name, orders]", "    columns: []", "tables.user_orders.columns"),
+        ("    columns: [user_id, name, orders]", "    columns: []", "resources.user_orders.columns"),
         ("  chunk_size: 1000", "  chunk_size: 0", "8:15: source_kwargs.chunk_size: Input should be greater than 0"),
         ("  chunk_size: 1000", "  chunk_sise: 1000", "8:15: source_kwargs.chunk_sise: Extra inputs are not permitted"),
         ("cursor_path: order_id,", "cursor_path: order_id, last_value_func: median,", "last_value_func"),

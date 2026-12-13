@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -29,12 +30,12 @@ def test_validate_passes_a_valid_bundle() -> None:
 def test_validate_reports_positioned_errors_and_fails(tmp_path: Path) -> None:
     bundle = copy_bundle(tmp_path)
     spec = bundle / "dags/demo/dlt__demo.airloom.yaml"
-    spec.write_text(spec.read_text().replace("bootstrap: users", "bootstrap: nope"))
+    spec.write_text(spec.read_text().replace("source: demo", "source: nope"))
 
     result = validate(bundle)
 
     assert result.exit_code == 1
-    assert f"{spec}:15:12: Bootstrap table 'nope' is not declared in tables" in result.stderr
+    assert f"{spec}:10:9: Connection 'nope' is not declared in the project file" in result.stderr
     assert result.stdout.endswith("2 DAGs, 1 import errors\n")
 
 
@@ -85,9 +86,9 @@ def test_plan_shows_what_a_shared_file_changes(tmp_path: Path) -> None:
 
     assert result.exit_code == 0, result.output
     assert "- Changed: `dlt__demo`\n- Changed: `reverse_etl__demo`\n- Unchanged: 1" in result.stdout
-    # each DAG's default_args and each of its tasks: three tables and two models
-    assert result.stdout.count('-      "retries": 2,') + result.stdout.count('-        "retries": 2,') == 7
-    assert result.stdout.count('+      "retries": 5,') + result.stdout.count('+        "retries": 5,') == 7
+    # each dlt DAG's default_args, its first task and its mapped task's partial arguments
+    assert len(re.findall(r'^- +"retries": 2,$', result.stdout, re.MULTILINE)) == 6
+    assert len(re.findall(r'^\+ +"retries": 5,$', result.stdout, re.MULTILINE)) == 6
 
 
 def test_plan_lists_added_and_removed_dags(tmp_path: Path) -> None:
@@ -106,10 +107,10 @@ def test_plan_lists_added_and_removed_dags(tmp_path: Path) -> None:
 def test_plan_fails_on_import_errors_in_the_working_tree(tmp_path: Path) -> None:
     bundle = committed_bundle(tmp_path)
     spec = bundle / "dags/demo/dlt__demo.airloom.yaml"
-    spec.write_text(spec.read_text().replace("bootstrap: users", "bootstrap: nope"))
+    spec.write_text(spec.read_text().replace("source: demo", "source: nope"))
 
     result = plan(bundle)
 
     assert result.exit_code == 1
     assert "### Import errors" in result.stdout
-    assert "Bootstrap table 'nope'" in result.stdout
+    assert "Connection 'nope' is not declared" in result.stdout

@@ -12,8 +12,7 @@ source_settings:
   max_table_nesting: 0
 destination: warehouse
 dataset: demo
-bootstrap: users
-tables:
+resources:
   users: {}
   user_details: {}
   orders:

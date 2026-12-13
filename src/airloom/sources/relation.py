@@ -1,5 +1,5 @@
 """
-A dlt source that reads one relation, such as a dbt model, back out of the dlt destination that holds it.
+A dlt source that reads relations, such as dbt models, back out of the dlt destination that holds them.
 
 No `from __future__ import annotations` here: dlt inspects the resource's annotations at run time to find its
 optional incremental argument, and a string annotation is never optional to it.
@@ -71,30 +71,34 @@ def select_rows(*, relation: Relation, columns: Sequence[str] | None, incrementa
 def relation_source(
     *,
     destination: Mapping[str, Any],
-    database: str | None,
-    schema: str,
-    table: str,
-    columns: Sequence[str] | None = None,
+    relations: Sequence[Mapping[str, Any]],
     chunk_size: int = 50_000,
 ) -> Any:
     """
-    One resource named `table`, yielding the rows of relation `schema.table` as Arrow tables of `chunk_size` rows.
+    A resource per relation, yielding its rows as Arrow tables of `chunk_size` rows. Each relation is a mapping of
+    `name`, the resource's name, `database`, `schema` and `table`, where it is, and `columns`, the columns to read
+    (None for all); its rows load into a table named after the relation, unless a `table_name` hint renames it.
 
     `database` is the relation's catalog as dbt names it (None where the adapter has none), checked against the
     destination's.
 
-    `destination` is a dlt destination reference (`name`, `type` and `config`); dlt's dataset reads the relation
-    through it, with its credentials and in its SQL dialect. An incremental applied to the resource as a hint is pushed down as
-    a `WHERE` on its cursor, which must be a column of the relation.
+    `destination` is a dlt destination reference (`name`, `type` and `config`); dlt's dataset reads each relation
+    through it, with its credentials and in its SQL dialect. An incremental applied to a resource as a hint is
+    pushed down as a `WHERE` on its cursor, which must be a column of the relation.
     """
     factory = Destination.from_reference(
         destination["type"], destination_name=destination["name"], **destination["config"]
     )
+    return [read_relation(factory=factory, relation=relation, chunk_size=chunk_size) for relation in relations]
 
-    @dlt.resource(name=table)
-    def read_relation(incremental: Incremental[Any] | None = None) -> Iterator[Any]:
-        relation = open_relation(destination=factory, database=database, schema=schema, table=table)
-        rows = select_rows(relation=relation, columns=columns, incremental=incremental)
+
+def read_relation(*, factory: Any, relation: Mapping[str, Any], chunk_size: int) -> Any:
+    @dlt.resource(name=relation["name"], table_name=relation["table"])
+    def read(incremental: Incremental[Any] | None = None) -> Iterator[Any]:
+        opened = open_relation(
+            destination=factory, database=relation["database"], schema=relation["schema"], table=relation["table"]
+        )
+        rows = select_rows(relation=opened, columns=relation.get("columns"), incremental=incremental)
         yield from rows.iter_arrow(chunk_size=chunk_size)
 
-    return read_relation
+    return read

@@ -152,11 +152,16 @@ class SourceSettings(StrictModel):
     schema_contract: SchemaContract | None = None
 
 
-class TableSpec(StrictModel):
-    """dlt's hints and destination adapters for one table, and the columns to read of a destination's table."""
+class ResourceSpec(StrictModel):
+    """dlt's hints and destination adapters for one resource."""
 
     hints: TableHints | None = None
     adapters: dict[Identifier, dict[str, Any]] = Field(default_factory=dict)
+
+
+class DltResourceSpec(ResourceSpec):
+    """A resource a spec loads; `columns` selects the columns of a relation read."""
+
     columns: list[str] | None = Field(default=None, min_length=1)
 
 
@@ -199,7 +204,7 @@ class DagSpecBase(StrictModel):
 
 
 class DltSpec(DagSpecBase):
-    """Tables loaded with dlt from a source connection into a destination connection's dataset."""
+    """Resources loaded with dlt from a source connection into a destination connection's dataset."""
 
     kind: Literal["dlt"]
     source: Identifier
@@ -208,8 +213,7 @@ class DltSpec(DagSpecBase):
     destination: Identifier
     dataset: Identifier
     dlt_config: dict[DltConfigKey, DltConfigValue] = Field(default_factory=dict)
-    tables: dict[Identifier, TableSpec] = Field(min_length=1)
-    bootstrap: Identifier | None = None
+    resources: dict[Identifier, DltResourceSpec] = Field(min_length=1)
 
 
 class DbtSpec(DagSpecBase):

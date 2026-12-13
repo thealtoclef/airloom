@@ -15,8 +15,12 @@ def test_models_load_into_the_destination_with_their_assets(
     result = deployment.airflow("dags", "test", "reverse_etl__demo")
     assert result.returncode == 0, (result.stdout + result.stderr)[-5000:]
 
-    tasks = "select task_id, state from task_instance where dag_id = 'reverse_etl__demo' order by 1"
-    assert deployment.query_metadata(tasks) == [("stg_orders", "success"), ("user_orders", "success")]
+    tasks = "select task_id, rendered_map_index, state from task_instance where dag_id = 'reverse_etl__demo' order by 1"
+    # each relation is a group of its own
+    assert deployment.query_metadata(tasks) == [
+        ("load", "warehouse__stg_orders", "success"),
+        ("load_first", None, "success"),
+    ]
     events = (
         "select distinct a.uri from asset_event e join asset a on a.id = e.asset_id"
         " where a.uri like 'duckdb://apps/%' order by 1"

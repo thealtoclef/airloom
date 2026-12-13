@@ -68,7 +68,6 @@ def test_spec_files_are_listed_only_by_airloom() -> None:
         (lambda s: s.replace("destination: warehouse", "destination: lake"), "Connection 'lake' is not declared"),
         (lambda s: s.replace("defaults: ingest", "defaults: nope"), "Defaults set 'nope' is not declared"),
         (lambda s: s.replace("source: demo", "source: nope"), "Connection 'nope' is not declared in the project file"),
-        (lambda s: s.replace("bootstrap: users", "bootstrap: nope"), "Bootstrap table 'nope'"),
         (lambda s: s + "  :\n bad", "Invalid YAML"),
         (lambda s: s.replace("dataset: demo", "dataset: demo\ndataset: shop"), "Duplicate key 'dataset'"),
         (lambda s: s.replace("  timezone: Asia/Ho_Chi_Minh\n", ""), "cron and timezone are set together"),
@@ -98,14 +97,13 @@ def test_broken_spec_is_an_import_error_on_that_file(tmp_path: Path, mutation, e
     ("mutation", "position"),
     [
         (lambda s: s.replace("Asia/Ho_Chi_Minh", "Nope/Zone"), "7:13: Unknown timezone 'Nope/Zone'"),
-        (lambda s: s.replace("bootstrap: users", "bootstrap: nope"), "15:12: Bootstrap table 'nope'"),
         (
             lambda s: s.replace("destination: warehouse", "destination: lake"),
             "13:14: Connection 'lake' is not declared",
         ),
         (
             lambda s: s.replace("{primary_key: [id], write_disposition: merge}", "{write_disposition: sometimes}"),
-            "20:32: tables.orders.hints.write_disposition",
+            "19:32: resources.orders.hints.write_disposition",
         ),
     ],
 )

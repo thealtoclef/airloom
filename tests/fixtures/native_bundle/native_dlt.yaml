@@ -2,10 +2,10 @@ $schema: https://airflow.apache.org/schemas/dag/2026-10-30.json
 dag_id: native__dlt_orders
 tasks:
   - id: orders
-    uses: airloom.operators.dlt.DltResourceOperator
+    uses: airloom.operators.dlt.DltSourceOperator
     with:
       source: airloom_demo.sources:demo_source
-      table: orders
+      resource_group: {orders: {}}
       source_section: demo
       pipeline_name: demo__native_orders
       destination:

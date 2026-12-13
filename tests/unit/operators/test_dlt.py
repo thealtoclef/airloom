@@ -1,29 +1,38 @@
-"""What DltResourceOperator hands to dlt, checked without a destination to load into."""
+"""How DltDecomposeOperator splits a source into groups, what DltSourceOperator hands to dlt, and the assets it emits."""
 
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
 
+import duckdb
 import pytest
+from airflow.sdk import AssetAlias
+from airflow.sdk.execution_time.context import OutletEventAccessors
 from dlt.common.configuration.exceptions import ConfigFieldMissingException
 
-from airloom.operators.dlt import DltResourceOperator
+from airloom.operators.dlt import DltDecomposeOperator, DltSourceOperator
 
 BIGQUERY = {"name": "lake", "type": "bigquery", "config": {"project_id": "analytics", "location": "asia-southeast1"}}
 
 
-def build_operator(**overrides: Any) -> DltResourceOperator:
+def build_operator(**overrides: Any) -> DltSourceOperator:
     arguments: dict[str, Any] = {
         "task_id": "orders",
         "source": "airloom_demo.sources:demo_source",
-        "table": "orders",
+        "resource_group": {"orders": {}},
         "pipeline_name": "demo__orders",
         "destination": BIGQUERY,
         "dataset_name": "shop",
         **overrides,
     }
-    return DltResourceOperator(**arguments)
+    return DltSourceOperator(**arguments)
+
+
+def prepare(operator: DltSourceOperator) -> Any:
+    """The source the operator runs: called, its group selected, its settings and hints applied."""
+    return operator.prepare_group(group=operator.call_source(), pipeline_name=operator.pipeline_name)
 
 
 def test_bigquery_destination_and_filesystem_staging() -> None:
@@ -39,19 +48,19 @@ def test_bigquery_destination_and_filesystem_staging() -> None:
         {"project_id": "analytics", "location": "asia-southeast1", "destination_name": "lake"},
     )
     assert (staging.destination_name, staging.config_params) == ("filesystem", {"bucket_url": "gs://lake/dlt"})
-    assert [o.uri for o in operator.outlets] == ["bigquery://analytics/shop/orders"]
+    assert operator.outlets == [AssetAlias("bigquery://analytics/shop")]
 
 
 def test_no_staging_unless_declared() -> None:
     assert build_operator().build_staging() is None
 
 
-def test_the_outlet_is_named_by_where_the_destination_keeps_the_table() -> None:
+def test_the_outlet_is_an_alias_named_by_where_the_destination_keeps_the_dataset() -> None:
     operator = build_operator(
         destination={"name": "lake", "type": "postgres", "config": {"credentials": "postgresql://loader@db/lake"}}
     )
 
-    assert [o.uri for o in operator.outlets] == ["postgres://db:5432/lake/shop/orders"]
+    assert operator.outlets == [AssetAlias("postgres://db:5432/lake/shop")]
 
 
 def test_a_sink_keeps_no_table_so_its_task_has_no_outlet() -> None:
@@ -68,11 +77,15 @@ def test_a_sink_keeps_no_table_so_its_task_has_no_outlet() -> None:
         ({"destination": {**BIGQUERY, "config": {}}}, "Destination type 'bigquery' needs its project_id"),
         ({"destination": {**BIGQUERY, "staging": {"config": {}}}}, "staging.type"),
         ({"dlt_config": {"load.raise_on_failed_jobs": False}}, "set by the operator itself"),
-        ({"hints": {"primary_key": ["id"], "unknown": 1}}, "Extra inputs are not permitted"),
+        ({"resource_group": {"orders": {"hints": {"primary_key": ["id"], "unknown": 1}}}}, "Extra inputs"),
         ({"source_settings": {"max_table_nesting": -1}}, "greater than or equal to 0"),
-        ({"adapters": {"nope": {}}}, "dlt has no adapters ['nope']"),
-        ({"hints": {"incremental": {"lag": 60}}}, "cursor_path"),
-        ({"hints": {"incremental": {"cursor_path": "id", "last_value_func": "median"}}}, "last_value_func"),
+        ({"resource_group": {"orders": {"adapters": {"nope": {}}}}}, "dlt has no adapters ['nope']"),
+        ({"resource_group": {"orders": {"hints": {"incremental": {"lag": 60}}}}}, "cursor_path"),
+        (
+            {"resource_group": {"orders": {"hints": {"incremental": {"cursor_path": "id", "last_value_func": "x"}}}}},
+            "last_value_func",
+        ),
+        ({"resource_group": {}}, "A dlt task loads one or more resources"),
     ],
 )
 def test_invalid_arguments_fail_on_construction(overrides: dict[str, Any], message: str) -> None:
@@ -85,23 +98,29 @@ def test_the_source_reads_its_secrets_in_its_section(monkeypatch: pytest.MonkeyP
     monkeypatch.setenv("SOURCES__SHOP_A__API_TOKEN", "token-a")
     monkeypatch.delenv("SOURCES__API_TOKEN", raising=False)
 
-    source = build_operator(source_section="shop_a").build_source()
+    source = prepare(build_operator(source_section="shop_a"))
 
     assert source.section == "shop_a"
     with pytest.raises(ConfigFieldMissingException, match="api_token"):
-        build_operator(source_section="shop_b").build_source()
+        prepare(build_operator(source_section="shop_b"))
 
 
-def test_source_gets_its_settings_and_the_tables_hints(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_source_gets_its_settings_and_each_resources_hints(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SOURCES__DEMO__API_TOKEN", "token")
     operator = build_operator(
         source_section="demo",
         source_settings={"max_table_nesting": 0},
-        hints={"table_name": "shop_orders", "primary_key": ["id"], "write_disposition": "merge"},
-        adapters={"bigquery": {"partition": "created_at", "cluster": ["user_id"], "table_description": "Orders"}},
+        resource_group={
+            "orders": {
+                "hints": {"table_name": "shop_orders", "primary_key": ["id"], "write_disposition": "merge"},
+                "adapters": {
+                    "bigquery": {"partition": "created_at", "cluster": ["user_id"], "table_description": "Orders"}
+                },
+            }
+        },
     )
 
-    source = operator.build_source()
+    source = prepare(operator)
     table = source.resources["orders"].compute_table_schema()
 
     assert (source.name, source.max_table_nesting, list(source.selected_resources)) == ("demo__orders", 0, ["orders"])
@@ -110,16 +129,17 @@ def test_source_gets_its_settings_and_the_tables_hints(monkeypatch: pytest.Monke
     assert table["columns"]["created_at"]["x-bigquery-partition"] is True
     assert table["x-bigquery-cluster-columns"] == ["user_id"]
     assert table["x-bigquery-table-description"] == "Orders"
-    assert [o.uri for o in operator.outlets] == ["bigquery://analytics/shop/shop_orders"]
 
 
 def test_incremental_hint_reaches_dlt_as_its_arguments() -> None:
     operator = build_operator(
         source_kwargs={"api_token": "token"},
-        hints={"incremental": {"cursor_path": "updated_at", "last_value_func": "min", "lag": 3600}},
+        resource_group={
+            "orders": {"hints": {"incremental": {"cursor_path": "updated_at", "last_value_func": "min", "lag": 3600}}}
+        },
     )
 
-    incremental = operator.build_source().resources["orders"].incremental
+    incremental = prepare(operator).resources["orders"].incremental
 
     assert (incremental.cursor_path, incremental.last_value_func, incremental.lag) == ("updated_at", min, 3600)
     # unset arguments keep dlt's own defaults
@@ -128,3 +148,77 @@ def test_incremental_hint_reaches_dlt_as_its_arguments() -> None:
         "open",
         "raise",
     )
+
+
+def build_decompose(*, tmp_path: Path, **overrides: Any) -> DltDecomposeOperator:
+    arguments: dict[str, Any] = {
+        "task_id": "load_first",
+        "source": "airloom_demo.sources:demo_source",
+        "source_kwargs": {"api_token": "token"},
+        "resource_group": {"users": {}, "user_details": {}, "orders": {"hints": {"primary_key": ["id"]}}},
+        "pipeline_prefix": "demo",
+        "destination": duckdb_destination(tmp_path),
+        "dataset_name": "demo",
+        **overrides,
+    }
+    return DltDecomposeOperator(**arguments)
+
+
+def duckdb_destination(tmp_path: Path) -> dict[str, Any]:
+    return {"name": "warehouse", "type": "duckdb", "config": {"credentials": str(tmp_path / "w.duckdb")}}
+
+
+def test_the_first_task_loads_the_first_group_and_hands_on_the_others(tmp_path: Path) -> None:
+    outlet_events = OutletEventAccessors()
+
+    groups = build_decompose(tmp_path=tmp_path).execute(context={"outlet_events": outlet_events})
+
+    # dlt's decomposition: a parent with the transformer it feeds, extracted once, then the unlinked resource
+    assert groups == [
+        {"pipeline_name": "demo__orders", "resource_group": {"orders": {"hints": {"primary_key": ["id"]}}}}
+    ]
+    [alias] = build_decompose(tmp_path=tmp_path).outlets
+    assert [e.dest_asset_key.uri for e in outlet_events[alias].asset_alias_events] == [
+        "duckdb://w/demo/user_details",
+        "duckdb://w/demo/users",
+    ]
+
+
+def test_a_group_is_named_after_its_root_whether_or_not_it_is_listed(tmp_path: Path) -> None:
+    operator = build_decompose(tmp_path=tmp_path, resource_group={"user_details": {}, "orders": {}})
+
+    groups = operator.execute(context={"outlet_events": OutletEventAccessors()})
+
+    # dlt extracts the parent without loading it, and the first group's pipeline is named after it
+    assert groups == [{"pipeline_name": "demo__orders", "resource_group": {"orders": {}}}]
+    with duckdb.connect(str(tmp_path / "w.duckdb"), read_only=True) as warehouse:
+        schemas = warehouse.execute("select distinct schema_name from demo._dlt_version").fetchall()
+    assert schemas == [("demo__users",)]
+
+
+def test_a_source_of_one_group_hands_on_none(tmp_path: Path) -> None:
+    operator = build_decompose(tmp_path=tmp_path, resource_group={"orders": {}})
+
+    assert operator.execute(context={"outlet_events": OutletEventAccessors()}) == []
+
+
+def test_each_table_a_run_writes_is_an_asset_event_through_the_alias(tmp_path: Path) -> None:
+    operator = DltSourceOperator(
+        task_id="changes",
+        source="tests.unit.operators.routed_source:routed_source",
+        resource_group={"changes": {}},
+        pipeline_name="routed__changes",
+        destination=duckdb_destination(tmp_path),
+        dataset_name="shop",
+    )
+    outlet_events = OutletEventAccessors()
+
+    result = operator.execute(context={"outlet_events": outlet_events})
+
+    # one resource routes its rows to two tables, which no spec could list
+    assert result["tables"] == ["customers", "orders"]
+    [alias] = operator.outlets
+    assert [e.dest_asset_key.uri for e in outlet_events[alias].asset_alias_events] == [
+        "duckdb://w/shop/customers",
+        "duckdb://w/shop/orders",
+    ]

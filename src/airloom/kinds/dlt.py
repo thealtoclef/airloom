@@ -1,6 +1,6 @@
 """
-`kind: dlt`: one DltResourceOperator task per table, read from a dlt source or out of a connection that
-holds relations, and a `refresh` param.
+`kind: dlt`: a dlt source's resources, or a connection's relations read out of it, split into groups of linked
+resources when the DAG runs and loaded by a task each, and a `refresh` param.
 """
 
 from __future__ import annotations
@@ -23,37 +23,38 @@ from airloom.kinds.common import (
     resolve_relation_destination,
 )
 from airloom.manifest import find_model, load_relations
-from airloom.operators import DltResourceOperator
-from airloom.operators.dlt import REFRESH_MODES
+from airloom.operators import DltDecomposeOperator, DltSourceOperator
+from airloom.operators.dlt import REFRESH_MODES, check_load_arguments, derive_outlets
 from airloom.project import Project, import_attribute
-from airloom.spec import ConnectionSpec, DltSpec, RelationsArgs, TableSpec
+from airloom.spec import ConnectionSpec, DltResourceSpec, DltSpec, RelationsArgs
 
 RELATION_SOURCE = "airloom.sources.relation:relation_source"
 # dlt reads a dotted cursor path as a column of another table, which a relation read alone does not have
 COLUMN_NAME = re.compile(r"[A-Za-z_][\w$]*")
 
 
-@dataclass(frozen=True)
-class LoadTask:
-    """One table to load: its task, its pipeline, and the source call that yields it."""
+# a mapped task's label in the UI: the pipeline of the group it loads
+GROUP_LABEL = "{{ task.pipeline_name }}"
 
-    task_id: str
-    table: str
-    pipeline_name: str
+
+@dataclass(frozen=True)
+class SourceCall:
+    """The source a spec loads, called with its arguments when the DAG runs, and the relations it reads."""
+
     source: str
     source_kwargs: Mapping[str, Any]
-    table_spec: TableSpec
     # the dlt config section the source reads its config and secrets under; None for its own
     source_section: str | None = None
     inlets: Sequence[Asset] = ()
 
 
-def derive_pipeline_name(*, source_name: str, table: str) -> str:
-    return f"{source_name}__{table}"
-
-
 def dump_settings(settings: BaseModel | None) -> dict[str, Any] | None:
     return None if settings is None else settings.model_dump(exclude_none=True)
+
+
+def dump_resource(resource: DltResourceSpec) -> dict[str, Any]:
+    """A resource as the operators take it; its columns are the relation read's."""
+    return resource.model_dump(exclude_defaults=True, exclude={"columns"})
 
 
 def merge_connection_values(
@@ -74,14 +75,14 @@ def merge_connection_values(
     return {**connection_values, **spec_values}
 
 
-def derive_source_tasks(*, spec: DltSpec, connection: ConnectionSpec, project: Project, path: Path) -> list[LoadTask]:
-    """A task per table of a dlt source, whose resource of that name yields the table."""
-    for name, table_spec in spec.tables.items():
-        if table_spec.columns is not None:
+def derive_source_call(*, spec: DltSpec, connection: ConnectionSpec, path: Path) -> SourceCall:
+    """A dlt source, called with the connection's config and the spec's arguments in the connection's section."""
+    for name, resource in spec.resources.items():
+        if resource.columns is not None:
             raise AirloomError(
                 path=path,
                 message="Columns are read from a connection's relations only; a dlt source's resource yields its own",
-                key=("tables", name, "columns"),
+                key=("resources", name, "columns"),
             )
     from dlt.extract.reference import SourceFactory
 
@@ -101,37 +102,26 @@ def derive_source_tasks(*, spec: DltSpec, connection: ConnectionSpec, project: P
         spec_values=spec.source_kwargs,
         path=path,
     )
-    return [
-        LoadTask(
-            task_id=table,
-            table=table,
-            pipeline_name=derive_pipeline_name(source_name=spec.source, table=table),
-            source=connection.type,
-            source_kwargs=source_kwargs,
-            source_section=spec.source,
-            table_spec=table_spec,
-        )
-        for table, table_spec in spec.tables.items()
-    ]
+    return SourceCall(source=connection.type, source_kwargs=source_kwargs, source_section=spec.source)
 
 
 def find_relations(
     *, spec: DltSpec, args: RelationsArgs, project: Project, path: Path
 ) -> dict[str, tuple[str | None, str, str]]:
-    """Each table's relation in the connection: its database (None for its own catalog), schema and name."""
+    """Each resource's relation in the connection: its database (None for its own catalog), schema and name."""
     if args.manifest is not None and args.dataset is None:
         manifest_path = find_bundle_file(
             project=project, relpath=args.manifest, key=("source_kwargs", "manifest"), label="Manifest", path=path
         )
         models = load_relations(manifest_path=manifest_path, referenced_from=path, key=("source_kwargs", "manifest"))
         relations = {}
-        for name in spec.tables:
-            relation = find_model(relations=models, name=name, path=path, key=("tables", name))
+        for name in spec.resources:
+            relation = find_model(relations=models, name=name, path=path, key=("resources", name))
             relations[name] = (relation.database, relation.schema, relation.alias)
         return relations
     if args.dataset is not None and args.manifest is None:
         # a dataset's table is in the connection's own catalog, under the name the spec gives it
-        return {name: (None, args.dataset, name) for name in spec.tables}
+        return {name: (None, args.dataset, name) for name in spec.resources}
     raise AirloomError(
         path=path,
         message="A connection read for its relations names them by a manifest or a dataset, one of the two",
@@ -139,59 +129,54 @@ def find_relations(
     )
 
 
-def derive_relation_tasks(*, spec: DltSpec, project: Project, path: Path) -> list[LoadTask]:
+def derive_relation_call(*, spec: DltSpec, project: Project, path: Path) -> SourceCall:
     """
-    A task per relation read out of a destination connection: a dbt model from the manifest, or a table of the
-    dataset; its inlet is the relation's asset.
+    The relations read out of a destination connection, a resource each: dbt models from the manifest, or tables of
+    the dataset. Their inlets are the relations' assets.
     """
     try:
         args = RelationsArgs.model_validate(spec.source_kwargs)
     except ValidationError as exc:
         raise AirloomError.from_validation_error(path=path, error=exc, prefix=("source_kwargs",)) from exc
     destination, location = resolve_relation_destination(project=project, name=spec.source, path=path, key=("source",))
-    reference = {"name": spec.source, "type": destination.type, "config": destination.config}
-    relations = find_relations(spec=spec, args=args, project=project, path=path)
-    tasks = []
-    for name, table_spec in spec.tables.items():
-        incremental = table_spec.hints.incremental if table_spec.hints is not None else None
+    for name, resource in spec.resources.items():
+        incremental = resource.hints.incremental if resource.hints is not None else None
         if incremental is not None and not COLUMN_NAME.fullmatch(incremental.cursor_path):
             raise AirloomError(
                 path=path,
                 message=f"Cursor path {incremental.cursor_path!r} must be a column name to read a relation",
-                key=("tables", name, "hints", "incremental", "cursor_path"),
+                key=("resources", name, "hints", "incremental", "cursor_path"),
             )
-        database, schema, table = relations[name]
-        tasks.append(
-            LoadTask(
-                task_id=name,
-                table=table,
-                pipeline_name=derive_pipeline_name(source_name=spec.source, table=name),
-                source=RELATION_SOURCE,
-                source_kwargs={
-                    "destination": reference,
+    relations = find_relations(spec=spec, args=args, project=project, path=path)
+    return SourceCall(
+        source=RELATION_SOURCE,
+        source_kwargs={
+            "destination": {"name": spec.source, "type": destination.type, "config": destination.config},
+            "relations": [
+                {
+                    "name": name,
                     "database": database,
                     "schema": schema,
                     "table": table,
-                    "columns": table_spec.columns,
-                    "chunk_size": args.chunk_size,
-                },
-                table_spec=table_spec,
-                inlets=[Asset(location.relation_uri(database=database, schema=schema, table=table))],
-            )
-        )
-    return tasks
+                    "columns": spec.resources[name].columns,
+                }
+                for name, (database, schema, table) in relations.items()
+            ],
+            "chunk_size": args.chunk_size,
+        },
+        inlets=[
+            Asset(location.relation_uri(database=database, schema=schema, table=table))
+            for database, schema, table in relations.values()
+        ],
+    )
 
 
 def build_dlt_dag(*, spec: DltSpec, project: Project, path: Path) -> DAG:
-    if spec.bootstrap is not None and spec.bootstrap not in spec.tables:
-        raise AirloomError(
-            path=path, message=f"Bootstrap table {spec.bootstrap!r} is not declared in tables", key=("bootstrap",)
-        )
     connection = project.resolve_connection(spec.source, referenced_from=path, key=("source",))
     if connection.is_source:
-        tasks = derive_source_tasks(spec=spec, connection=connection, project=project, path=path)
+        call = derive_source_call(spec=spec, connection=connection, path=path)
     else:
-        tasks = derive_relation_tasks(spec=spec, project=project, path=path)
+        call = derive_relation_call(spec=spec, project=project, path=path)
     defaults = load_spec_defaults(spec=spec, kind="dlt", uses=frozenset({"dlt_config"}), project=project, path=path)
     dlt_config = merge_disjoint(
         spec=spec, field="dlt_config", spec_values=spec.dlt_config, defaults_values=defaults.dlt_config, path=path
@@ -204,31 +189,31 @@ def build_dlt_dag(*, spec: DltSpec, project: Project, path: Path) -> DAG:
             description="Reset the pipelines before this run: dlt's refresh mode, passed to pipeline.run",
         )
     }
-    destination, _ = project.resolve_destination(spec.destination, referenced_from=path, key=("destination",))
-    # the operator's one templated argument is refresh, which must reach dlt as None, not "None"
+    resolved, _ = project.resolve_destination(spec.destination, referenced_from=path, key=("destination",))
+    # a mapped operator is constructed when its task runs, so its arguments are checked here
+    destination, source_settings, dlt_config = check_load_arguments(
+        destination={"name": spec.destination, **resolved.model_dump()},
+        source_settings=dump_settings(spec.source_settings),
+        dlt_config=dlt_config,
+    )
+    # the operators' one templated argument is refresh, which must reach dlt as None, not "None"
     with create_dag(spec=spec, own_params=own_params, render_native=True, project=project, path=path) as dag:
-        operators = {
-            task.task_id: DltResourceOperator(
-                task_id=task.task_id,
-                source=task.source,
-                source_kwargs=task.source_kwargs,
-                table=task.table,
-                pipeline_name=task.pipeline_name,
-                source_section=task.source_section,
-                destination={"name": spec.destination, **destination.model_dump()},
-                dataset_name=spec.dataset,
-                hints=dump_settings(task.table_spec.hints),
-                adapters=task.table_spec.adapters,
-                source_settings=dump_settings(spec.source_settings),
-                dlt_config=dlt_config,
-                refresh="{{ params.refresh }}",
-                inlets=list(task.inlets),
-            )
-            for task in tasks
+        load: dict[str, Any] = {
+            "source": call.source,
+            "source_kwargs": call.source_kwargs,
+            "source_section": call.source_section,
+            "resource_group": {name: dump_resource(resource) for name, resource in spec.resources.items()},
+            "destination": destination,
+            "dataset_name": spec.dataset,
+            "source_settings": source_settings,
+            "dlt_config": dlt_config,
+            "refresh": "{{ params.refresh }}",
+            "inlets": list(call.inlets),
+            "outlets": derive_outlets(destination=destination, dataset_name=spec.dataset),
         }
-    if spec.bootstrap is not None:
-        first = operators[spec.bootstrap]
-        for table, operator in operators.items():
-            if table != spec.bootstrap:
-                first >> operator
+        # the first group loads alone, creating the dataset and dlt's own tables, and hands the others on
+        first = DltDecomposeOperator(task_id="load_first", pipeline_prefix=spec.source, **load)
+        # each other group's resources and pipeline are what the first task returns
+        shared = {name: value for name, value in load.items() if name != "resource_group"}
+        DltSourceOperator.partial(task_id="load", map_index_template=GROUP_LABEL, **shared).expand_kwargs(first.output)
     return dag

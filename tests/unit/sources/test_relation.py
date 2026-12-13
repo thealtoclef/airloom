@@ -105,16 +105,28 @@ def test_row_order_is_relative_to_the_cursor(orders: Relation, arguments: dict[s
     assert select_rows(relation=orders, columns=None, incremental=incremental).to_sql().endswith(f'"id" {order}')
 
 
+ORDERS = {"name": "orders", "database": "warehouse", "schema": "marts", "table": "Orders", "columns": None}
+
+
+def test_each_relation_is_a_resource_of_its_own_writing_the_relations_table(warehouse: Path) -> None:
+    source = relation_source(
+        destination={"name": "warehouse", "type": "duckdb", "config": {"credentials": str(warehouse)}},
+        relations=[ORDERS, {**ORDERS, "name": "order_copy"}],
+    )
+
+    # unlinked, so dlt decomposes them into a group each
+    assert [list(group.selected_resources) for group in source.decompose("scc")] == [["orders"], ["order_copy"]]
+    assert source.resources["order_copy"].compute_table_schema()["name"] == "Orders"
+
+
 def test_loads_a_relation_incrementally_into_any_destination(tmp_path: Path, warehouse: Path) -> None:
     def load() -> dict[str, int]:
         source = relation_source(
             destination={"name": "warehouse", "type": "duckdb", "config": {"credentials": str(warehouse)}},
-            database="warehouse",
-            schema="marts",
-            table="Orders",
+            relations=[ORDERS],
             chunk_size=2,
         )
-        source.resources["Orders"].apply_hints(incremental={"cursor_path": "id"})
+        source.resources["orders"].apply_hints(incremental={"cursor_path": "id"})
         pipeline = dlt.pipeline(
             pipeline_name="warehouse__orders",
             pipelines_dir=tempfile.mkdtemp(dir=tmp_path),
@@ -141,10 +153,7 @@ def test_loads_the_declared_columns_without_an_incremental(tmp_path: Path, wareh
 
     source = relation_source(
         destination={"name": "warehouse", "type": "duckdb", "config": {"credentials": str(warehouse)}},
-        database="warehouse",
-        schema="marts",
-        table="Orders",
-        columns=["Amount"],
+        relations=[{**ORDERS, "columns": ["Amount"]}],
     )
     pipeline.run(source)
 

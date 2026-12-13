@@ -22,7 +22,7 @@ run in the same bundle.
 
 | Kind  | Builds |
 |-------|--------|
-| `dlt` | one `DltResourceOperator` task per table of a dlt source, or of a connection's relations (reverse ETL), each with its own dlt pipeline, schema and assets |
+| `dlt` | a dlt source's resources, or a connection's relations (reverse ETL), split when the DAG runs into dlt's groups of linked resources, a task each with its own dlt pipeline and schema, and an asset per table written |
 | `dbt` | a Cosmos `DbtTaskGroup` from a manifest pinned in the bundle, each model, seed and snapshot an asset |
 
 ## Quickstart
@@ -112,7 +112,7 @@ schedule:
 source: shop                   # its config is the source's arguments; source_kwargs add to them
 destination: warehouse         # its staging comes with it; tables are assets bigquery://my-project/shop/<table>
 dataset: shop
-tables:
+resources:                     # the source's resources to load; dlt groups them when the DAG runs
   users: {}
   user_details: {}
   orders:                      # dlt's own hint names
@@ -162,7 +162,7 @@ destination: crm               # postgres://crm-db:5432/crm/crm/customers
 dataset: crm
 schedule:
   assets: [bigquery://my-project/marts/customers]
-tables:                        # each task's inlet is the model's asset
+resources:                     # a resource per model, read by name; the models' assets are inlets
   customers:
     columns: [customer_id, email, lifetime_value, updated_at]
     hints:
@@ -178,11 +178,11 @@ $schema: https://airflow.apache.org/schemas/dag/2026-10-30.json
 dag_id: shop_orders
 tasks:
   - id: orders
-    uses: airloom.operators.dlt.DltResourceOperator
+    uses: airloom.operators.dlt.DltSourceOperator
     with:
       source: my_sources.shop:shop_source
       source_section: shop     # the dlt config section its secrets are read under
-      table: orders
+      resource_group: {orders: {}}   # the resources this task loads, with their hints
       pipeline_name: shop__orders
       destination:
         name: warehouse
@@ -190,6 +190,14 @@ tasks:
         config: {credentials: /data/warehouse.duckdb}
       dataset_name: shop
 ```
+
+A `kind: dlt` DAG splits its source as dlt's own Airflow helper decomposes one, into groups of linked resources: a
+parent with every transformer it feeds, since dlt extracts a transformer with its parents. The split happens when
+the DAG runs, because building a DAG never calls the source: the first task, `load_first`, calls it, loads the
+first group, which creates the dataset and dlt's own tables, and hands the other groups to `load`, mapped one
+task per group. Each group has its own pipeline, named after the resource it hangs off, and retries on its own.
+Each table a run writes is an asset event through an asset alias named after the dataset, so a resource that
+routes its rows to many tables, as a CDC source does, needs no list of them.
 
 Every table's asset is named by where its destination keeps it, in the shape Airflow's providers and OpenLineage
 use, `{scheme}://{server}/{catalog}/{schema}/{table}`: `bigquery://{project}/{dataset}/{table}`,

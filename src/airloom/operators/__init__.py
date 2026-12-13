@@ -2,6 +2,6 @@
 
 from __future__ import annotations
 
-from airloom.operators.dlt import DltResourceOperator
+from airloom.operators.dlt import DltDecomposeOperator, DltLoadOperator, DltSourceOperator
 
-__all__ = ["DltResourceOperator"]
+__all__ = ["DltDecomposeOperator", "DltLoadOperator", "DltSourceOperator"]

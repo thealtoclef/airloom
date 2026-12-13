@@ -10,7 +10,7 @@ warehouse that holds it.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, Literal
@@ -44,9 +44,14 @@ class Location:
         naming = NamingConvention()
         return self.format_uri(
             catalog=self.catalog,
-            schema=naming.normalize_table_identifier(dataset),
-            table=naming.normalize_table_identifier(table),
+            names=[naming.normalize_table_identifier(dataset), naming.normalize_table_identifier(table)],
         )
+
+    def dataset_uri(self, dataset: str) -> str:
+        """The URI of the dataset dlt loads tables into, the parent of their URIs."""
+        from dlt.common.normalizers.naming.snake_case import NamingConvention
+
+        return self.format_uri(catalog=self.catalog, names=[NamingConvention().normalize_table_identifier(dataset)])
 
     def relation_uri(self, *, database: str | None, schema: str, table: str) -> str:
         """
@@ -56,11 +61,15 @@ class Location:
         if self.relations is None:
             raise ValueError(f"Destination type {self.destination_type!r} holds files, not relations")
         catalog = database if self.relations == "database" and database is not None else self.catalog
-        return self.format_uri(catalog=catalog, schema=schema, table=table)
+        return self.format_uri(catalog=catalog, names=[schema, table])
 
-    def format_uri(self, *, catalog: str, schema: str, table: str) -> str:
-        names = [self.casefold(catalog), self.casefold(schema), self.casefold(table)]
-        parts = [quote(names[0], safe="") if self.quote_catalog else names[0], *(quote(n, safe="") for n in names[1:])]
+    def format_uri(self, *, catalog: str, names: Sequence[str]) -> str:
+        """The URI of a name path under the catalog: a schema, or a schema and a table."""
+        folded = [self.casefold(catalog), *(self.casefold(name) for name in names)]
+        parts = [
+            quote(folded[0], safe="") if self.quote_catalog else folded[0],
+            *(quote(name, safe="") for name in folded[1:]),
+        ]
         if self.server is not None:
             parts.insert(0, self.server)
         return f"{self.scheme}://{'/'.join(parts)}"

@@ -11,7 +11,7 @@ dataset: crm
 schedule:
   assets:
     - duckdb://warehouse/marts/customer_orders
-tables:
+resources:
   user_orders:
     columns: [user_id, name, orders]
     hints:
