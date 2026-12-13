@@ -1,5 +1,9 @@
 # A dlt DAG has one task per table
 
+Superseded by
+[0027](0027-a-dlt-source-is-split-into-dlts-groups-of-linked-resources-when-the-dag-runs.md): a source is split into
+dlt's groups of linked resources when the DAG runs, a task each, so a transformer is extracted once with its parents.
+
 Cosmos renders a dbt project as one task per model, plus its tests. `kind: dlt` should be as direct: one task per
 table, so a failure retries one table and each task's outlet is exactly one table.
 

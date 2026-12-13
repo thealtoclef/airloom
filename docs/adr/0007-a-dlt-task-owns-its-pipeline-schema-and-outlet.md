@@ -1,5 +1,9 @@
 # A dlt task owns its pipeline, schema and outlet
 
+Partially superseded by
+[0027](0027-a-dlt-source-is-split-into-dlts-groups-of-linked-resources-when-the-dag-runs.md): a task loads a group of
+linked resources under `<source>__<root>`, and emits an asset event per table it writes through an asset alias.
+
 Every task of a `kind: dlt` spec loads the same source into the same dataset. dlt keys pipeline state by pipeline
 name and schemas by schema name, and by default names the schema after the source.
 
