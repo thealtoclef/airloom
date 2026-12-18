@@ -77,6 +77,26 @@ def test_unimportable_source_is_an_import_error_on_the_spec(tmp_path: Path) -> N
     assert "Cannot import source 'nope.module:src'" in bag.import_errors["dags/demo/dlt__demo.airloom.yaml"]
 
 
+def test_a_resource_is_named_as_its_source_names_it(tmp_path: Path) -> None:
+    # a source may name a resource after a number, such as a binlog reader's server id
+    bundle = copy_bundle(tmp_path)
+    rewrite(bundle / "dags/demo/dlt__demo.airloom.yaml", old="  users: {}", new='  "1234": {}')
+
+    first = load_dagbag(bundle).dags["dlt__demo"].get_task("load_first")
+
+    assert "1234" in first.resource_group
+
+
+def test_a_resource_name_that_cannot_name_a_pipeline_is_an_import_error(tmp_path: Path) -> None:
+    # a group's pipeline is named after its resource, so dlt's rule for a pipeline name applies
+    bundle = copy_bundle(tmp_path)
+    rewrite(bundle / "dags/demo/dlt__demo.airloom.yaml", old="  users: {}", new="  us.ers: {}")
+
+    error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
+
+    assert "16:11: Resource 'us.ers' cannot name a dlt pipeline" in error
+
+
 RELATIONS_SPEC = "dags/demo/reverse_etl__demo.airloom.yaml"
 
 

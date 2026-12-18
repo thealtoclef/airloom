@@ -196,6 +196,8 @@ parent with every transformer it feeds, since dlt extracts a transformer with it
 the DAG runs, because building a DAG never calls the source: the first task, `load_first`, calls it, loads the
 first group, which creates the dataset and dlt's own tables, and hands the other groups to `load`, mapped one
 task per group. Each group has its own pipeline, named after the resource it hangs off, and retries on its own.
+A resource is listed by the name its source gives it, quoted when YAML would read it as a number; it must pass dlt's
+check for a pipeline name, since it can name one.
 Each table a run writes is an asset event through an asset alias named after the dataset, so a resource that
 routes its rows to many tables, as a CDC source does, needs no list of them.
 

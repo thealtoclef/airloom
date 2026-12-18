@@ -171,7 +171,21 @@ def derive_relation_call(*, spec: DltSpec, project: Project, path: Path) -> Sour
     )
 
 
+def check_resource_names(*, spec: DltSpec, path: Path) -> None:
+    """Each resource names a group's pipeline when it is the group's root, so it must pass dlt's pipeline name check."""
+    from dlt.common.storages import FileStorage
+
+    for name in spec.resources:
+        try:
+            FileStorage.validate_file_name_component(name)
+        except ValueError as exc:
+            raise AirloomError(
+                path=path, message=f"Resource {name!r} cannot name a dlt pipeline: {exc}", key=("resources", name)
+            ) from exc
+
+
 def build_dlt_dag(*, spec: DltSpec, project: Project, path: Path) -> DAG:
+    check_resource_names(spec=spec, path=path)
     connection = project.resolve_connection(spec.source, referenced_from=path, key=("source",))
     if connection.is_source:
         call = derive_source_call(spec=spec, connection=connection, path=path)

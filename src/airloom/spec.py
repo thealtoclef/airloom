@@ -213,7 +213,8 @@ class DltSpec(DagSpecBase):
     destination: Identifier
     dataset: Identifier
     dlt_config: dict[DltConfigKey, DltConfigValue] = Field(default_factory=dict)
-    resources: dict[Identifier, DltResourceSpec] = Field(min_length=1)
+    # keyed by the source's own resource names, which dlt checks when the DAG is built
+    resources: dict[str, DltResourceSpec] = Field(min_length=1)
 
 
 class DbtSpec(DagSpecBase):
