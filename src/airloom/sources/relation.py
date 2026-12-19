@@ -6,7 +6,8 @@ optional incremental argument, and a string annotation is never optional to it.
 """
 
 from collections.abc import Iterator, Mapping, Sequence
-from typing import Any
+from contextlib import AbstractContextManager
+from typing import Any, cast
 
 import dlt
 from dlt.common.destination import Destination
@@ -35,8 +36,8 @@ def open_relation(*, destination: Any, database: str | None, schema: str, table:
         raise TypeError(
             f"Destination {destination.destination_name!r} is not a SQL destination to read a relation from"
         )
-    # dlt annotates the exception arguments of `JobClientBase.__exit__` as never None
-    with client:  # ty: ignore[invalid-context-manager]
+    # dlt 1.33 annotates the exception arguments of `JobClientBase.__exit__` as never None
+    with cast(AbstractContextManager[None], client):
         catalog = client.sql_client.catalog_name(quote=False)
         casefold = client.capabilities.casefold_identifier
         if catalog is not None and database is not None and catalog != casefold(database):
