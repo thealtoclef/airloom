@@ -12,7 +12,8 @@ repeat that generated name only to select it.
   its name is still the dlt config section, and its destination location is derived from it.
 - **A spec can set its own top-level `executor_config`**, passed to Airflow as the task `default_args` value for that
   DAG. It uses Airflow's own shape; `pod_override` is converted from Kubernetes Pod YAML with Airflow's
-  `PodGenerator`, just as it is under a defaults set. A spec and its defaults set cannot both set `executor_config`.
+  `PodGenerator`, just as it is under a defaults set. It overrides a defaults set's `executor_config`; both
+  top-level `executor_config` and `default_args.executor_config` in one spec is an error.
 - **A `kind: dlt` spec whose source is a dlt source may omit `resources`.** dlt then selects all of the source's
   resources, so a CDC source's generated resource names need not be repeated. A mapping of resource names still
   selects a subset and carries hints/adapters; a relation read from a destination connection still requires one

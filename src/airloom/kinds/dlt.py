@@ -19,7 +19,6 @@ from airloom.kinds.common import (
     create_dag,
     find_bundle_file,
     load_spec_defaults,
-    merge_disjoint,
     resolve_relation_destination,
 )
 from airloom.manifest import find_model, load_relations
@@ -208,9 +207,7 @@ def build_dlt_dag(*, spec: DltSpec, project: Project, path: Path) -> DAG:
         None if spec.resources is None else {name: dump_resource(resource) for name, resource in spec.resources.items()}
     )
     defaults = load_spec_defaults(spec=spec, kind="dlt", uses=frozenset({"dlt_config"}), project=project, path=path)
-    dlt_config = merge_disjoint(
-        spec=spec, field="dlt_config", spec_values=spec.dlt_config, defaults_values=defaults.dlt_config, path=path
-    )
+    dlt_config = {**defaults.dlt_config, **spec.dlt_config}
     own_params = {
         "refresh": Param(
             None,

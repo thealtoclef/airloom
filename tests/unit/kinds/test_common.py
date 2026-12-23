@@ -124,7 +124,46 @@ executor_config:
     assert pod.spec.init_containers[0].restart_policy == "Always"
 
 
-def test_spec_executor_config_cannot_shadow_the_defaults_set_executor_config(tmp_path: Path) -> None:
+def test_spec_default_args_override_the_selected_defaults_set(tmp_path: Path) -> None:
+    from airloom_demo.alerts import on_dbt_warning
+
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="source: demo\n",
+        new="""\
+source: demo
+default_args:
+  retries: 5
+  execution_timeout: 60
+  on_failure_callback: alert_on_dbt_warning
+""",
+    )
+
+    task = load_dagbag(bundle).dags["dlt__demo"].get_task("load_first")
+
+    assert (task.retries, task.execution_timeout) == (5, timedelta(seconds=60))
+    assert task.retry_delay == timedelta(seconds=300)
+    assert task.on_failure_callback == [on_dbt_warning]
+
+
+def test_invalid_spec_default_args_are_errors_at_the_spec(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="source: demo\n",
+        new="source: demo\ndefault_args:\n  colour: blue\n",
+    )
+
+    error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
+
+    assert re.search(
+        r"dlt__demo\.airloom\.yaml:12:\d+: default_args 'colour' is not an argument of Airflow's BaseOperator",
+        error,
+    )
+
+
+def test_spec_executor_config_overrides_the_defaults_set_executor_config(tmp_path: Path) -> None:
     bundle = copy_bundle(tmp_path)
     rewrite(
         bundle / "airloom.yaml",
@@ -137,8 +176,25 @@ def test_spec_executor_config_cannot_shadow_the_defaults_set_executor_config(tmp
         new="source: demo\nexecutor_config: {pod_template_file: /opt/airflow/other.yaml}\n",
     )
 
+    task = load_dagbag(bundle).dags["dlt__demo"].get_task("load_first")
+    assert task.executor_config == {"pod_template_file": "/opt/airflow/other.yaml"}
+
+
+def test_spec_executor_config_and_default_args_cannot_both_set_executor_config(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="source: demo\n",
+        new="""\
+source: demo
+default_args:
+  executor_config: {pod_template_file: /opt/airflow/a.yaml}
+executor_config: {pod_template_file: /opt/airflow/b.yaml}
+""",
+    )
+
     error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
-    assert "executor_config is set in both the spec and defaults set 'ingest'" in error
+    assert "executor_config is set in both the spec and its default_args" in error
 
 
 @pytest.mark.parametrize(

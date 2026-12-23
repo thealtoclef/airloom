@@ -22,7 +22,7 @@ dlt has hundreds of such keys and adds more each release.
 value.** `DltResourceOperator` applies the combined map, with its own run settings, through `dlt.config.values`
 around creating and running the pipeline.
 
-- A key in both the defaults set and the spec is an error; there is no override order.
+- A key in both the defaults set and the spec is set by the spec; the defaults set keeps its other keys.
 - A key the operator sets itself (`data_writer.buffer_max_items`, `load.raise_on_failed_jobs`,
   `destination.truncate_tables_on_staging_destination_before_load`) is an error.
 - `kind: dbt` rejects a defaults set that has `dlt_config`.

@@ -203,7 +203,9 @@ class DagSpecBase(StrictModel):
     params: dict[Identifier, dict[str, Any]] = Field(default_factory=dict)
     # connections used only by this DAG, under the same names and shape as the project file's connections
     connections: dict[Identifier, ConnectionSpec] = Field(default_factory=dict)
-    # Airflow's BaseOperator executor_config for this DAG, overriding nothing in a defaults set
+    # Airflow's BaseOperator arguments for this DAG, override the selected defaults set
+    default_args: dict[str, Any] = Field(default_factory=dict)
+    # Airflow's BaseOperator executor_config for this DAG; shorthand for default_args.executor_config
     executor_config: dict[str, Any] = Field(default_factory=dict)
 
 

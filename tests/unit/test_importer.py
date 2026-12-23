@@ -73,7 +73,10 @@ def test_spec_files_are_listed_only_by_airloom() -> None:
         (lambda s: s.replace("  timezone: Asia/Ho_Chi_Minh\n", ""), "cron and timezone are set together"),
         (lambda s: s.replace("Asia/Ho_Chi_Minh", "Nope/Zone"), "Unknown timezone 'Nope/Zone'"),
         (lambda s: s.replace('"0 2 * * *"', '"every day"'), "Invalid cron 'every day'"),
-        (lambda s: s.replace("  normalize.", "  runtime.dlthub_telemetry: true\n  normalize."), "set in both the spec"),
+        (
+            lambda s: s.replace("source: demo", "source: demo\ndefault_args: {colour: blue}"),
+            "not an argument of Airflow's BaseOperator",
+        ),
         (
             lambda s: s.replace("  normalize.", "  load.raise_on_failed_jobs: false\n  normalize."),
             "set by the operator",

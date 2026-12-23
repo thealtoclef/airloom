@@ -100,6 +100,11 @@ defaults:                      # named defaults sets; a spec opts into one with 
         pod_template_file: /opt/airflow/pod_templates/dbt.yaml
 ```
 
+`defaults` sets hold shared configuration. A spec may override its selected set per key with its own
+`default_args` and, for `kind: dlt`, `dlt_config`; the spec wins for matching keys and keeps the set's other keys.
+Tags combine. Top-level `executor_config` is shorthand for `default_args.executor_config`; setting both in one spec
+is an error.
+
 A spec can also declare `connections` for systems used only by that DAG, under the same `type`, `config` and
 `staging` shape. Local names cannot shadow shared connections.
 
@@ -109,6 +114,8 @@ kind: dlt
 dag_id: dlt__shop
 owner: data-platform
 defaults: ingest
+default_args:
+  retries: 4                 # overrides ingest's retries for this DAG; other defaults remain
 schedule:
   cron: "0 2 * * *"
   timezone: Europe/Berlin
@@ -260,10 +267,11 @@ both read them.
 ## Kubernetes task pods
 
 For a KubernetesExecutor task, set `executor_config.pod_override` under the selected defaults set's `default_args`,
-or at the top level of a spec for one DAG. Write the override as Kubernetes Pod YAML. Airloom uses the installed
-Airflow Kubernetes provider to convert it to a `V1Pod`; Airflow merges it with the base task pod. Use an override
-to add a sidecar without replacing the base pod template. A spec-level `executor_config` cannot also be set in its
-defaults set. `executor_config.pod_template_file` still selects a complete template on the scheduler.
+or at the top level of a spec for one DAG. A spec overrides its defaults set's `executor_config`; setting both
+top-level `executor_config` and `default_args.executor_config` in one spec is an error. Write the override as
+Kubernetes Pod YAML. Airloom uses the installed Airflow Kubernetes provider to convert it to a `V1Pod`; Airflow
+merges it with the base task pod. Use an override to add a sidecar without replacing the base pod template.
+`executor_config.pod_template_file` still selects a complete template on the scheduler.
 
 ## Deploying
 

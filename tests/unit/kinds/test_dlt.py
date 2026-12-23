@@ -53,6 +53,18 @@ def test_dlt_config_combines_the_spec_and_its_defaults_set(dagbag: DagBag) -> No
     assert load_argument(dagbag.dags["dlt__demo"], "dlt_config") == (config, config)
 
 
+def test_spec_dlt_config_overrides_the_defaults_set(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="normalize.loader_file_format: jsonl\n",
+        new="normalize.loader_file_format: jsonl\n  runtime.dlthub_telemetry: true\n",
+    )
+
+    config = {"normalize.loader_file_format": "jsonl", "runtime.dlthub_telemetry": True}
+    assert load_argument(load_dagbag(bundle).dags["dlt__demo"], "dlt_config") == (config, config)
+
+
 @pytest.mark.parametrize(("value", "mode"), [(None, None), ("drop_data", "drop_data")])
 def test_refresh_mode_is_parsed(value, mode) -> None:
     from airloom.operators.dlt import parse_refresh_mode

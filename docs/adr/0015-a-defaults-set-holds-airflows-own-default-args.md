@@ -20,7 +20,8 @@ applies shared ones through a DAG's `default_args`.
 ## Decision
 
 **A defaults set has `default_args`: a map of `BaseOperator` argument names to values, applied as the DAG's
-`default_args`:**
+`default_args`.** A spec may also set `default_args`; its matching keys override the selected defaults set and the
+set's other keys remain. Errors in a spec's values point at the spec.
 
 ```yaml
 # airloom.yaml, under defaults.ingest
