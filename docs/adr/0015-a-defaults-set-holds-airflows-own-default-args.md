@@ -1,5 +1,8 @@
 # A defaults set holds Airflow's own `default_args`
 
+Partially superseded by [0029](0029-a-spec-may-own-its-connections-and-task-executor-config.md): a spec can set
+its own top-level `executor_config`.
+
 Where and how a task runs is a deployment decision shared by many DAGs: the executor (Airflow 3 runs several side by
 side, chosen per task), the queue and pool, priority, retries and timeouts, callbacks, and for Kubernetes the pod
 (`executor_config`, with a `pod_template_file`). Airflow already names all of these as `BaseOperator` arguments and
@@ -40,9 +43,11 @@ tags: [ingest]
 - Callback arguments (`on_*_callback`) take a callable alias or a list of aliases from `airloom.yaml`.
 - Arguments airloom sets itself are errors: `task_id`, `owner` (from the spec), `outlets`, `inlets`, `params`,
   `dag`, `task_group`.
-- Every other value is passed as written, so `executor_config` is Airflow's: a `pod_template_file` is a path on the
-  scheduler and workers, typically baked into the image. A bundle path would differ per host and per bundle
-  version, so templates are not read from the bundle.
+- A Kubernetes `executor_config.pod_override` is a Pod mapping. Airflow's Kubernetes provider deserializes it
+  into the `V1Pod` accepted by KubernetesExecutor. The executor, not airloom, merges it with the base pod.
+- Every other value is passed as written. A `pod_template_file` is a path on the scheduler and workers, typically
+  baked into the image. A bundle path would differ per host and per bundle version, so templates are not read
+  from the bundle.
 
 ## Consequences
 
@@ -50,4 +55,5 @@ tags: [ingest]
   documents.
 - Moving a group of DAGs to another executor or queue is one change to their defaults set, and cluster policies see
   ordinary task arguments.
-- A Python-only value (a `V1Pod` object in `pod_override`) cannot be written; a pod template file covers it.
+- A pod override can add a sidecar without copying a deployment's base worker pod template. Only defaults that
+  use an inline override need the Airflow Kubernetes provider at import time.

@@ -201,6 +201,10 @@ class DagSpecBase(StrictModel):
     schedule: ScheduleSpec | None = None
     # arguments of Airflow's Param: default, description and JSON Schema keywords
     params: dict[Identifier, dict[str, Any]] = Field(default_factory=dict)
+    # connections used only by this DAG, under the same names and shape as the project file's connections
+    connections: dict[Identifier, ConnectionSpec] = Field(default_factory=dict)
+    # Airflow's BaseOperator executor_config for this DAG, overriding nothing in a defaults set
+    executor_config: dict[str, Any] = Field(default_factory=dict)
 
 
 class DltSpec(DagSpecBase):
@@ -214,7 +218,8 @@ class DltSpec(DagSpecBase):
     dataset: Identifier
     dlt_config: dict[DltConfigKey, DltConfigValue] = Field(default_factory=dict)
     # keyed by the source's own resource names, which dlt checks when the DAG is built
-    resources: dict[str, DltResourceSpec] = Field(min_length=1)
+    # omitted for a dlt source: all of the source's resources; required for a relation read
+    resources: dict[str, DltResourceSpec] | None = Field(default=None, min_length=1)
 
 
 class DbtSpec(DagSpecBase):

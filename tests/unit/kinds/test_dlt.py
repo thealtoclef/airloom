@@ -67,6 +67,81 @@ def test_unknown_refresh_mode_fails() -> None:
         parse_refresh_mode("None")
 
 
+def test_a_spec_can_declare_its_own_source_connection(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="source: demo\n",
+        new="""\
+source: demo_local
+connections:
+  demo_local:
+    type: airloom_demo.sources:demo_source
+""",
+    )
+
+    dag = load_dagbag(bundle).dags["dlt__demo"]
+
+    assert load_argument(dag, "source") == ("airloom_demo.sources:demo_source",) * 2
+    assert load_argument(dag, "source_section") == ("demo_local",) * 2
+    assert dag.get_task("load_first").pipeline_prefix == "demo_local"
+
+
+def test_a_spec_cannot_declare_a_connection_that_shadows_the_project_file(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="source: demo\n",
+        new="""\
+source: demo
+connections:
+  demo:
+    type: airloom_demo.sources:demo_source
+""",
+    )
+
+    error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
+    assert "Connection 'demo' is declared in both the spec and the project file" in error
+
+
+def test_a_spec_can_declare_its_own_destination_connection(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="destination: warehouse\n",
+        new="""\
+destination: warehouse_local
+connections:
+  warehouse_local:
+    type: duckdb
+    config: {credentials: /tmp/airloom/local.duckdb}
+""",
+    )
+
+    dag = load_dagbag(bundle).dags["dlt__demo"]
+
+    assert load_argument(dag, "outlets") == ([AssetAlias("duckdb://local/demo")],) * 2
+
+
+def test_omitting_resources_selects_every_resource_of_a_dlt_source(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="""\
+resources:
+  users: {}
+  user_details: {}
+  orders:
+    hints: {primary_key: [id], write_disposition: merge}
+""",
+        new="",
+    )
+
+    dag = load_dagbag(bundle).dags["dlt__demo"]
+
+    assert dag.get_task("load_first").resource_group is None
+
+
 def test_unimportable_source_is_an_import_error_on_the_spec(tmp_path: Path) -> None:
     bundle = copy_bundle(tmp_path)
     project_file = bundle / "airloom.yaml"
@@ -246,6 +321,29 @@ def test_an_invalid_relations_read_is_an_import_error_on_it(tmp_path: Path, old:
     rewrite(bundle / RELATIONS_SPEC, old=old, new=new)
 
     assert expected in load_dagbag(bundle).import_errors[RELATIONS_SPEC]
+
+
+def test_a_relation_read_requires_at_least_one_resource(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / RELATIONS_SPEC,
+        old="""\
+resources:
+  user_orders:
+    columns: [user_id, name, orders]
+    hints:
+      table_name: customers
+      primary_key: [user_id]
+      write_disposition: merge
+  stg_orders:
+    hints:
+      incremental: {cursor_path: order_id, row_order: asc}
+""",
+        new="",
+    )
+
+    error = load_dagbag(bundle).import_errors[RELATIONS_SPEC]
+    assert "A connection read for its relations needs at least one resource" in error
 
 
 def test_a_connection_read_for_relations_must_hold_them(tmp_path: Path) -> None:

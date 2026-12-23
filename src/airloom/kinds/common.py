@@ -99,43 +99,78 @@ def build_params(*, spec: DagSpecBase, own: Mapping[str, Param], path: Path) -> 
     return ParamsDict(params)
 
 
+def build_executor_config(*, value: Any, path: Path, key: Key) -> Any:
+    """Convert YAML pod data to the pod object Airflow's Kubernetes executor accepts."""
+    if not isinstance(value, dict) or value.get("pod_override") is None:
+        return value
+
+    key = (*key, "pod_override")
+    override = value["pod_override"]
+    if not isinstance(override, dict):
+        raise AirloomError(path=path, message="Pod override must be a Kubernetes Pod mapping", key=key)
+
+    try:
+        from airflow.providers.cncf.kubernetes.pod_generator import PodGenerator
+    except ImportError as exc:
+        raise AirloomError(path=path, message="Pod override requires the Airflow Kubernetes provider", key=key) from exc
+
+    try:
+        pod = PodGenerator.deserialize_model_dict(override)
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise AirloomError(path=path, message=f"Invalid Kubernetes pod override: {exc}", key=key) from exc
+    return {**value, "pod_override": pod}
+
+
 def build_default_args(*, spec: DagSpecBase, project: Project, path: Path) -> dict[str, Any]:
     default_args: dict[str, Any] = {"owner": spec.owner}
-    if spec.defaults is None:
-        return default_args
-    defaults = project.load_defaults(spec.defaults, referenced_from=path)
-    # a problem with a value of the defaults set is reported at it, in the project file
-    defaults_key = ("defaults", spec.defaults, "default_args")
-    parameters = inspect.signature(BaseOperator.__init__).parameters
-    for name, value in defaults.default_args.items():
-        if name in RESERVED_TASK_ARGS:
-            raise AirloomError(
-                path=project.path, message=f"default_args {name!r} is set by airloom", key=(*defaults_key, name)
-            )
-        parameter = parameters.get(name)
-        if parameter is None or parameter.kind is not inspect.Parameter.KEYWORD_ONLY:
-            raise AirloomError(
-                path=project.path,
-                message=f"default_args {name!r} is not an argument of Airflow's BaseOperator",
-                key=(*defaults_key, name),
-            )
-        annotation = str(parameter.annotation)
-        if "Callback" in annotation:
-            aliases = [value] if isinstance(value, str) else value
-            default_args[name] = [
-                project.resolve_callable(alias, referenced_from=project.path, key=(*defaults_key, name))
-                for alias in aliases
-            ]
-        elif "timedelta" in annotation:
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
+    defaults_name = spec.defaults
+    defaults = project.load_defaults(defaults_name, referenced_from=path) if defaults_name is not None else None
+    if defaults is not None:
+        assert defaults_name is not None
+        # a problem with a value of the defaults set is reported at it, in the project file
+        defaults_key = ("defaults", defaults_name, "default_args")
+        parameters = inspect.signature(BaseOperator.__init__).parameters
+        for name, value in defaults.default_args.items():
+            if name in RESERVED_TASK_ARGS:
+                raise AirloomError(
+                    path=project.path, message=f"default_args {name!r} is set by airloom", key=(*defaults_key, name)
+                )
+            parameter = parameters.get(name)
+            if parameter is None or parameter.kind is not inspect.Parameter.KEYWORD_ONLY:
                 raise AirloomError(
                     path=project.path,
-                    message=f"default_args {name!r} is a duration in seconds",
+                    message=f"default_args {name!r} is not an argument of Airflow's BaseOperator",
                     key=(*defaults_key, name),
                 )
-            default_args[name] = timedelta(seconds=value)
-        else:
-            default_args[name] = value
+            annotation = str(parameter.annotation)
+            if "Callback" in annotation:
+                aliases = [value] if isinstance(value, str) else value
+                default_args[name] = [
+                    project.resolve_callable(alias, referenced_from=project.path, key=(*defaults_key, name))
+                    for alias in aliases
+                ]
+            elif "timedelta" in annotation:
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise AirloomError(
+                        path=project.path,
+                        message=f"default_args {name!r} is a duration in seconds",
+                        key=(*defaults_key, name),
+                    )
+                default_args[name] = timedelta(seconds=value)
+            elif name == "executor_config":
+                default_args[name] = build_executor_config(value=value, path=project.path, key=(*defaults_key, name))
+            else:
+                default_args[name] = value
+    if spec.executor_config:
+        if defaults is not None and "executor_config" in defaults.default_args:
+            raise AirloomError(
+                path=path,
+                message=f"executor_config is set in both the spec and defaults set {spec.defaults!r}",
+                key=("executor_config",),
+            )
+        default_args["executor_config"] = build_executor_config(
+            value=spec.executor_config, path=path, key=("executor_config",)
+        )
     return default_args
 
 

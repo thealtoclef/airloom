@@ -1,5 +1,8 @@
 # Connections are named once, and a spec gives each its role
 
+Partially superseded by [0029](0029-a-spec-may-own-its-connections-and-task-executor-config.md): a spec can
+declare connections used only by that DAG.
+
 Partially superseded by
 [0026](0026-secrets-are-resolved-by-dlt-dbt-and-airflow-natively.md): a connection has no `secrets`; dlt
 reads them under the connection's name.

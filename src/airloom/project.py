@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib
 import re
-from collections.abc import Hashable
+from collections.abc import Hashable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -102,6 +102,36 @@ class Project:
             except ValueError as exc:
                 raise AirloomError(path=path, message=str(exc), key=("connections", name)) from exc
         return cls(root=root, path=path, file=parsed, locations=locations)
+
+    def with_spec_connections(self, *, path: Path, connections: Mapping[str, ConnectionSpec]) -> Project:
+        """A project view with connections declared by one spec; a shared name is not shadowed."""
+        if not connections:
+            return self
+        if both := sorted(set(connections) & set(self.file.connections)):
+            name = both[0]
+            raise AirloomError(
+                path=path,
+                message=f"Connection {name!r} is declared in both the spec and the project file",
+                key=("connections", name),
+            )
+        locations = dict(self.locations)
+        for name, connection in connections.items():
+            if problem := check_connection(connection):
+                message, key = problem
+                raise AirloomError(path=path, message=message, key=("connections", name, *key))
+            if connection.is_source:
+                continue
+            try:
+                locations[name] = locate_destination(connection.model_dump(include={"type", "config"}))
+            except ValueError as exc:
+                raise AirloomError(path=path, message=str(exc), key=("connections", name)) from exc
+        merged = {**self.file.connections, **connections}
+        return Project(
+            root=self.root,
+            path=self.path,
+            file=self.file.model_copy(update={"connections": merged}),
+            locations=locations,
+        )
 
     def load_defaults(self, name: str, *, referenced_from: Path) -> DefaultsSet:
         if name not in self.file.defaults:

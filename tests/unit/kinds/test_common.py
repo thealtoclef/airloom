@@ -52,12 +52,102 @@ def test_defaults_set_is_applied_explicitly(dagbag: DagBag) -> None:
     assert dagbag.dags["dlt__demo"].tags == {"ingest"}
 
 
+def test_pod_override_survives_serialization_and_merges_with_the_base_pod(tmp_path: Path) -> None:
+    from airflow.providers.cncf.kubernetes.pod_generator import PodGenerator
+    from airflow.serialization.serialized_objects import DagSerialization
+    from kubernetes.client import models as k8s
+
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "airloom.yaml",
+        old="      retries: 2\n",
+        new="""\
+      retries: 2
+      executor_config:
+        pod_override:
+          spec:
+            serviceAccountName: etl
+            containers: [{name: base}]
+            initContainers:
+              - name: proxy
+                image: example.com/proxy:1
+                restartPolicy: Always
+                startupProbe: {tcpSocket: {port: 5000}}
+""",
+    )
+    dag = load_dagbag(bundle).dags["dlt__demo"]
+    serialized = DagSerialization.from_dict(DagSerialization.to_dict(dag))
+    base_pod = k8s.V1Pod(
+        spec=k8s.V1PodSpec(
+            containers=[k8s.V1Container(name="base", image="example.com/airflow:1")],
+            init_containers=[k8s.V1Container(name="existing-init")],
+        )
+    )
+    for task_id in ("load_first", "load"):
+        override = PodGenerator.from_obj(serialized.task_dict[task_id].executor_config)
+        pod = PodGenerator.reconcile_pods(base_pod, override)
+        assert pod.spec.containers[0].image == "example.com/airflow:1"
+        assert pod.spec.service_account_name == "etl"
+        assert pod.spec.init_containers is not None
+        existing, proxy = pod.spec.init_containers
+        assert existing.name == "existing-init"
+        assert (proxy.name, proxy.restart_policy, proxy.startup_probe.tcp_socket.port) == ("proxy", "Always", 5000)
+
+
+def test_spec_executor_config_adds_a_pod_override_to_the_dag(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="source: demo\n",
+        new="""\
+source: demo
+executor_config:
+  pod_override:
+    spec:
+      serviceAccountName: spec-etl
+      containers: [{name: base}]
+      initContainers:
+        - name: proxy
+          image: example.com/proxy:1
+          restartPolicy: Always
+          startupProbe: {tcpSocket: {port: 5000}}
+""",
+    )
+
+    dag = load_dagbag(bundle).dags["dlt__demo"]
+    task = dag.get_task("load_first")
+    config = task.executor_config
+    assert config is not None
+    pod = config["pod_override"]
+
+    assert pod.spec.service_account_name == "spec-etl"
+    assert pod.spec.init_containers[0].restart_policy == "Always"
+
+
+def test_spec_executor_config_cannot_shadow_the_defaults_set_executor_config(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "airloom.yaml",
+        old="      retries: 2\n",
+        new="      executor_config: {pod_template_file: /opt/airflow/pod.yaml}\n      retries: 2\n",
+    )
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="source: demo\n",
+        new="source: demo\nexecutor_config: {pod_template_file: /opt/airflow/other.yaml}\n",
+    )
+
+    error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
+    assert "executor_config is set in both the spec and defaults set 'ingest'" in error
+
+
 @pytest.mark.parametrize(
     ("default_args", "expected"),
     [
         ("colour: blue", "default_args 'colour' is not an argument of Airflow's BaseOperator"),
         ("task_id: x", "default_args 'task_id' is set by airloom"),
         ("execution_timeout: an hour", "default_args 'execution_timeout' is a duration in seconds"),
+        ("executor_config: {pod_override: proxy}", "Pod override must be a Kubernetes Pod mapping"),
         ("on_success_callback: nope", "Callable 'nope' is not declared in the project file"),
     ],
 )

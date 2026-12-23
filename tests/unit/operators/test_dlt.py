@@ -131,6 +131,12 @@ def test_source_gets_its_settings_and_each_resources_hints(monkeypatch: pytest.M
     assert table["x-bigquery-table-description"] == "Orders"
 
 
+def test_omitting_a_resource_group_selects_all_source_resources() -> None:
+    source = prepare(build_operator(resource_group=None, source_kwargs={"api_token": "token"}))
+
+    assert set(source.selected_resources) == {"users", "user_details", "orders"}
+
+
 def test_incremental_hint_reaches_dlt_as_its_arguments() -> None:
     operator = build_operator(
         source_kwargs={"api_token": "token"},
@@ -200,6 +206,14 @@ def test_a_source_of_one_group_hands_on_none(tmp_path: Path) -> None:
     operator = build_decompose(tmp_path=tmp_path, resource_group={"orders": {}})
 
     assert operator.execute(context={"outlet_events": OutletEventAccessors()}) == []
+
+
+def test_decomposing_without_a_resource_group_selects_all_resources(tmp_path: Path) -> None:
+    operator = build_decompose(tmp_path=tmp_path, resource_group=None)
+
+    groups = operator.execute(context={"outlet_events": OutletEventAccessors()})
+
+    assert groups == [{"pipeline_name": "demo__orders", "resource_group": {"orders": {}}}]
 
 
 def test_each_table_a_run_writes_is_an_asset_event_through_the_alias(tmp_path: Path) -> None:

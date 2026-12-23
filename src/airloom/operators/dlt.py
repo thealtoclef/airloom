@@ -116,7 +116,8 @@ class DltLoadOperator(BaseOperator):
     a spec cannot list. A sink keeps no table, so it has no outlet. The alias is derived in the constructor, so the
     operator emits its assets even where outlets cannot be declared (native YAML Dags).
 
-    `resource_group` maps each resource to its hints and adapters (BaseOperator's `resources` are the executor's).
+    `resource_group` maps each resource to its hints and adapters (BaseOperator's `resources` are the executor's);
+    `None` selects every resource the source defines.
 
     `destination` is a dlt destination type and its factory's arguments under `name`, the destination name dlt
     reads its config and secrets under. `source_section` is the config section the source reads its config and
@@ -129,7 +130,7 @@ class DltLoadOperator(BaseOperator):
         self,
         *,
         source: str,
-        resource_group: Mapping[str, Mapping[str, Any] | None],
+        resource_group: Mapping[str, Mapping[str, Any] | None] | None,
         destination: Mapping[str, Any],
         dataset_name: str,
         source_kwargs: Mapping[str, Any] | None = None,
@@ -139,7 +140,7 @@ class DltLoadOperator(BaseOperator):
         refresh: str | None = None,
         **kwargs: Any,
     ) -> None:
-        resource_group = check_resource_group(resource_group)
+        resource_group = None if resource_group is None else check_resource_group(resource_group)
         destination, source_settings, dlt_config = check_load_arguments(
             destination=destination, source_settings=source_settings, dlt_config=dlt_config
         )
@@ -159,6 +160,8 @@ class DltLoadOperator(BaseOperator):
     def call_source(self) -> Any:
         """The source called with its arguments, its resources selected."""
         source = call_source(source=self.source, source_section=self.source_section, source_kwargs=self.source_kwargs)
+        if self.resource_group is None:
+            return source
         return source.with_resources(*self.resource_group)
 
     def load(self, *, context: Any, group: Any, pipeline_name: str) -> dict[str, Any]:
@@ -199,7 +202,7 @@ class DltLoadOperator(BaseOperator):
         for name, value in self.source_settings.items():
             setattr(source, name, value)
         for name in source.selected_resources:
-            spec = self.resource_group[name]
+            spec = self.resource_group.get(name, {}) if self.resource_group is not None else {}
             resource = source.resources[name]
             if hints := spec.get("hints"):
                 # dlt takes the incremental as its arguments, `last_value_func` by name included
@@ -271,7 +274,10 @@ class DltDecomposeOperator(DltLoadOperator):
         groups = [
             {
                 "pipeline_name": self.name_pipeline(group),
-                "resource_group": {name: self.resource_group[name] for name in group.selected_resources},
+                "resource_group": {
+                    name: (self.resource_group.get(name, {}) if self.resource_group is not None else {})
+                    for name in group.selected_resources
+                },
             }
             for group in rest
         ]

@@ -1,5 +1,8 @@
 # A spec names a resource as its source names it
 
+Partially superseded by [0029](0029-a-spec-may-own-its-connections-and-task-executor-config.md): a dlt source
+may omit `resources` to load every resource.
+
 A `kind: dlt` spec lists the resources it loads by name, and the names were held to airloom's identifier pattern
 (`^[A-Za-z_][A-Za-z0-9_]*$`), the pattern of names airloom owns: connections, callables and defaults sets. A
 resource's name is not airloom's but its source's, and dlt puts no pattern on it. A CDC source names its resource

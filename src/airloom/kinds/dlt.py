@@ -77,7 +77,7 @@ def merge_connection_values(
 
 def derive_source_call(*, spec: DltSpec, connection: ConnectionSpec, path: Path) -> SourceCall:
     """A dlt source, called with the connection's config and the spec's arguments in the connection's section."""
-    for name, resource in spec.resources.items():
+    for name, resource in (spec.resources or {}).items():
         if resource.columns is not None:
             raise AirloomError(
                 path=path,
@@ -109,19 +109,26 @@ def find_relations(
     *, spec: DltSpec, args: RelationsArgs, project: Project, path: Path
 ) -> dict[str, tuple[str | None, str, str]]:
     """Each resource's relation in the connection: its database (None for its own catalog), schema and name."""
+    resources = spec.resources
+    if resources is None:
+        raise AirloomError(
+            path=path,
+            message="A connection read for its relations needs at least one resource",
+            key=("resources",),
+        )
     if args.manifest is not None and args.dataset is None:
         manifest_path = find_bundle_file(
             project=project, relpath=args.manifest, key=("source_kwargs", "manifest"), label="Manifest", path=path
         )
         models = load_relations(manifest_path=manifest_path, referenced_from=path, key=("source_kwargs", "manifest"))
         relations = {}
-        for name in spec.resources:
+        for name in resources:
             relation = find_model(relations=models, name=name, path=path, key=("resources", name))
             relations[name] = (relation.database, relation.schema, relation.alias)
         return relations
     if args.dataset is not None and args.manifest is None:
         # a dataset's table is in the connection's own catalog, under the name the spec gives it
-        return {name: (None, args.dataset, name) for name in spec.resources}
+        return {name: (None, args.dataset, name) for name in resources}
     raise AirloomError(
         path=path,
         message="A connection read for its relations names them by a manifest or a dataset, one of the two",
@@ -134,6 +141,12 @@ def derive_relation_call(*, spec: DltSpec, project: Project, path: Path) -> Sour
     The relations read out of a destination connection, a resource each: dbt models from the manifest, or tables of
     the dataset. Their inlets are the relations' assets.
     """
+    if spec.resources is None:
+        raise AirloomError(
+            path=path,
+            message="A connection read for its relations needs at least one resource",
+            key=("resources",),
+        )
     try:
         args = RelationsArgs.model_validate(spec.source_kwargs)
     except ValidationError as exc:
@@ -175,7 +188,7 @@ def check_resource_names(*, spec: DltSpec, path: Path) -> None:
     """Each resource names a group's pipeline when it is the group's root, so it must pass dlt's pipeline name check."""
     from dlt.common.storages import FileStorage
 
-    for name in spec.resources:
+    for name in spec.resources or {}:
         try:
             FileStorage.validate_file_name_component(name)
         except ValueError as exc:
@@ -191,6 +204,9 @@ def build_dlt_dag(*, spec: DltSpec, project: Project, path: Path) -> DAG:
         call = derive_source_call(spec=spec, connection=connection, path=path)
     else:
         call = derive_relation_call(spec=spec, project=project, path=path)
+    resource_group = (
+        None if spec.resources is None else {name: dump_resource(resource) for name, resource in spec.resources.items()}
+    )
     defaults = load_spec_defaults(spec=spec, kind="dlt", uses=frozenset({"dlt_config"}), project=project, path=path)
     dlt_config = merge_disjoint(
         spec=spec, field="dlt_config", spec_values=spec.dlt_config, defaults_values=defaults.dlt_config, path=path
@@ -216,7 +232,7 @@ def build_dlt_dag(*, spec: DltSpec, project: Project, path: Path) -> DAG:
             "source": call.source,
             "source_kwargs": call.source_kwargs,
             "source_section": call.source_section,
-            "resource_group": {name: dump_resource(resource) for name, resource in spec.resources.items()},
+            "resource_group": resource_group,
             "destination": destination,
             "dataset_name": spec.dataset,
             "source_settings": source_settings,

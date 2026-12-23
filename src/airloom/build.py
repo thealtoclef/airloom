@@ -11,7 +11,7 @@ from pydantic import BaseModel, ValidationError
 from airloom.errors import AirloomError
 from airloom.kinds import build_dbt_dag, build_dlt_dag
 from airloom.project import Project, read_yaml
-from airloom.spec import DbtSpec, DltSpec
+from airloom.spec import DagSpecBase, DbtSpec, DltSpec
 
 # explicit registry: a new kind is added here, never discovered
 KINDS: dict[str, tuple[type[BaseModel], Callable[..., DAG]]] = {
@@ -34,4 +34,7 @@ def build_dag(*, spec_path: Path, project: Project) -> DAG:
         spec = model.model_validate(raw)
     except ValidationError as exc:
         raise AirloomError.from_validation_error(path=spec_path, error=exc) from exc
-    return builder(spec=spec, project=project, path=spec_path)
+    if not isinstance(spec, DagSpecBase):
+        raise AirloomError(path=spec_path, message=f"Spec kind {kind!r} has an invalid model")
+    scoped_project = project.with_spec_connections(path=spec_path, connections=spec.connections)
+    return builder(spec=spec, project=scoped_project, path=spec_path)

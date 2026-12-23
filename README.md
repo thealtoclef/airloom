@@ -31,8 +31,8 @@ run in the same bundle.
 pip install "airloom[dlt,dbt]"
 ```
 
-`airloom[dlt]` installs dlt from PyPI with pyarrow (`dlt[parquet]`). To run a dlt fork that ships the same `dlt`
-package, install `airloom[dbt]`, the fork and pyarrow instead.
+`airloom[dlt]` installs `dlt-core[parquet]` (the Cake dlt fork) with pyarrow. To run another dlt build that ships
+the same `dlt` package, install `airloom[dbt]`, that build and pyarrow instead.
 
 Register the importer on the Dag processor, the workers and the CLI:
 
@@ -63,7 +63,7 @@ dbt/profiles.yml
 
 ```yaml
 # airloom.yaml
-connections:                   # every system specs read or write, named once; a spec gives it its role
+connections:                   # systems shared by specs; a spec gives each its role
   shop:
     type: my_sources.shop:shop_source   # an import path: a @dlt.source, called with config
     config: {store: main}               # api_token from SOURCES__SHOP__API_TOKEN
@@ -100,6 +100,9 @@ defaults:                      # named defaults sets; a spec opts into one with 
         pod_template_file: /opt/airflow/pod_templates/dbt.yaml
 ```
 
+A spec can also declare `connections` for systems used only by that DAG, under the same `type`, `config` and
+`staging` shape. Local names cannot shadow shared connections.
+
 ```yaml
 # dags/shop/dlt__shop.airloom.yaml
 kind: dlt
@@ -112,7 +115,7 @@ schedule:
 source: shop                   # its config is the source's arguments; source_kwargs add to them
 destination: warehouse         # its staging comes with it; tables are assets bigquery://my-project/shop/<table>
 dataset: shop
-resources:                     # the source's resources to load; dlt groups them when the DAG runs
+resources:                     # omit to load every resource of a dlt source; list names to select or hint
   users: {}
   user_details: {}
   orders:                      # dlt's own hint names
@@ -196,10 +199,12 @@ parent with every transformer it feeds, since dlt extracts a transformer with it
 the DAG runs, because building a DAG never calls the source: the first task, `load_first`, calls it, loads the
 first group, which creates the dataset and dlt's own tables, and hands the other groups to `load`, mapped one
 task per group. Each group has its own pipeline, named after the resource it hangs off, and retries on its own.
-A resource is listed by the name its source gives it, quoted when YAML would read it as a number; it must pass dlt's
-check for a pipeline name, since it can name one.
-Each table a run writes is an asset event through an asset alias named after the dataset, so a resource that
-routes its rows to many tables, as a CDC source does, needs no list of them.
+For a dlt source, omit `resources` to load every resource it defines; list names only when selecting a subset or
+giving resource hints and adapters. A listed resource is named as its source names it, quoted when YAML would read
+it as a number, and must pass dlt's check for a pipeline name, since it can name one. A relation read (a destination
+connection as `source`) still requires one resource per relation. Each table a run writes is an asset event through
+an asset alias named after the dataset, so a resource that routes its rows to many tables, as a CDC source does,
+needs no list of them.
 
 Every table's asset is named by where its destination keeps it, in the shape Airflow's providers and OpenLineage
 use, `{scheme}://{server}/{catalog}/{schema}/{table}`: `bigquery://{project}/{dataset}/{table}`,
@@ -251,6 +256,14 @@ airloom reads no secret. Each tool resolves its own, so any store works without 
 
 Put secrets into the workers' environment (Kubernetes Secrets, External Secrets, a Vault agent) and dlt and dbt
 both read them.
+
+## Kubernetes task pods
+
+For a KubernetesExecutor task, set `executor_config.pod_override` under the selected defaults set's `default_args`,
+or at the top level of a spec for one DAG. Write the override as Kubernetes Pod YAML. Airloom uses the installed
+Airflow Kubernetes provider to convert it to a `V1Pod`; Airflow merges it with the base task pod. Use an override
+to add a sidecar without replacing the base pod template. A spec-level `executor_config` cannot also be set in its
+defaults set. `executor_config.pod_template_file` still selects a complete template on the scheduler.
 
 ## Deploying
 
