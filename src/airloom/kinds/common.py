@@ -13,6 +13,7 @@ from airflow.sdk import DAG, Asset, AssetOrTimeSchedule, BaseOperator, CronTrigg
 from airflow.sdk.definitions._internal.types import NOTSET
 from airflow.sdk.definitions.param import ParamsDict
 from airflow.sdk.exceptions import AirflowTimetableInvalid, ParamValidationError
+from pydantic import ValidationError
 
 from airloom.assets import Location
 from airloom.errors import AirloomError, Key
@@ -99,9 +100,11 @@ def build_params(*, spec: DagSpecBase, own: Mapping[str, Param], path: Path) -> 
     return ParamsDict(params)
 
 
-def build_executor_config(*, value: Any, path: Path, key: Key) -> Any:
+def build_executor_config(*, value: Any, path: Path, key: Key) -> dict[str, Any]:
     """Convert YAML pod data to the pod object Airflow's Kubernetes executor accepts."""
-    if not isinstance(value, dict) or value.get("pod_override") is None:
+    if not isinstance(value, dict):
+        raise AirloomError(path=path, message="executor_config must be a mapping", key=key)
+    if "pod_override" not in value:
         return value
 
     key = (*key, "pod_override")
@@ -111,8 +114,14 @@ def build_executor_config(*, value: Any, path: Path, key: Key) -> Any:
 
     try:
         from airflow.providers.cncf.kubernetes.pod_generator import PodGenerator
+        from kubernetes.client.models.v1_pod import V1Pod
     except ImportError as exc:
         raise AirloomError(path=path, message="Pod override requires the Airflow Kubernetes provider", key=key) from exc
+
+    try:
+        V1Pod.model_validate(override)
+    except ValidationError as exc:
+        raise AirloomError.from_validation_error(path=path, error=exc, prefix=key) from exc
 
     try:
         pod = PodGenerator.deserialize_model_dict(override)
@@ -121,8 +130,26 @@ def build_executor_config(*, value: Any, path: Path, key: Key) -> Any:
     return {**value, "pod_override": pod}
 
 
+def resolve_callbacks(*, name: str, value: Any, project: Project, path: Path, key: Key) -> list[Any] | None:
+    """Resolve a callback default's aliases, validating its shape at path/key."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return [project.resolve_callable(value, referenced_from=path, key=key)]
+    if isinstance(value, list) and all(isinstance(alias, str) for alias in value):
+        return [
+            project.resolve_callable(alias, referenced_from=path, key=(*key, index))
+            for index, alias in enumerate(value)
+        ]
+    raise AirloomError(
+        path=path,
+        message=f"default_args {name!r} must be a callable alias or a list of aliases",
+        key=key,
+    )
+
+
 def apply_default_args(
-    target: dict[str, Any], *, values: Mapping[str, Any], project: Project, path: Path, key: Key
+    *, target: dict[str, Any], values: Mapping[str, Any], project: Project, path: Path, key: Key
 ) -> None:
     """Apply BaseOperator default_args values to target, validating them at path/key."""
     parameters = inspect.signature(BaseOperator.__init__).parameters
@@ -138,10 +165,7 @@ def apply_default_args(
             )
         annotation = str(parameter.annotation)
         if "Callback" in annotation:
-            aliases = [value] if isinstance(value, str) else value
-            target[name] = [
-                project.resolve_callable(alias, referenced_from=path, key=(*key, name)) for alias in aliases
-            ]
+            target[name] = resolve_callbacks(name=name, value=value, project=project, path=path, key=(*key, name))
         elif "timedelta" in annotation:
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise AirloomError(
@@ -149,7 +173,14 @@ def apply_default_args(
                     message=f"default_args {name!r} is a duration in seconds",
                     key=(*key, name),
                 )
-            target[name] = timedelta(seconds=value)
+            try:
+                target[name] = timedelta(seconds=value)
+            except (OverflowError, ValueError) as exc:
+                raise AirloomError(
+                    path=path,
+                    message=f"default_args {name!r} is not a representable duration",
+                    key=(*key, name),
+                ) from exc
         elif name == "executor_config":
             target[name] = build_executor_config(value=value, path=path, key=(*key, name))
         else:
@@ -164,15 +195,21 @@ def build_default_args(*, spec: DagSpecBase, project: Project, path: Path) -> di
         assert defaults_name is not None
         # a problem with a value of the defaults set is reported at it, in the project file
         apply_default_args(
-            default_args,
+            target=default_args,
             values=defaults.default_args,
             project=project,
             path=project.path,
             key=("defaults", defaults_name, "default_args"),
         )
     if spec.default_args:
-        apply_default_args(default_args, values=spec.default_args, project=project, path=path, key=("default_args",))
-    if spec.executor_config:
+        apply_default_args(
+            target=default_args,
+            values=spec.default_args,
+            project=project,
+            path=path,
+            key=("default_args",),
+        )
+    if "executor_config" in spec.model_fields_set:
         if "executor_config" in spec.default_args:
             raise AirloomError(
                 path=path,

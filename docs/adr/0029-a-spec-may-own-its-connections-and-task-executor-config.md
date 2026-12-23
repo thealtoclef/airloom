@@ -23,5 +23,8 @@ repeat that generated name only to select it.
 
 - Shared systems and defaults remain in `airloom.yaml`; a connection or sidecar needed by one DAG lives next to it.
 - Local connections are resolved in the spec's scope and errors point at the spec; shared name collisions are errors.
+- A local source namespaces its pipelines by the DAG ID, so specs can reuse a local connection name without sharing
+  dlt state; shared sources keep `<source>__<root>` pipeline names. An explicit `resources: null` or empty mapping
+  is an error; only omission selects every resource.
 - `DltLoadOperator` takes `resource_group=None` for all resources; an explicit empty mapping remains invalid.
 - Existing specs and explicit resource mappings keep their behavior and pipeline names.

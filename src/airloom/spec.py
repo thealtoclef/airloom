@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 IMPORT_PATH_PATTERN = r"^[A-Za-z_][\w.]*:[A-Za-z_][\w.]*$"
 IDENTIFIER_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
@@ -20,8 +20,8 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-# task arguments airloom derives from the spec, or that would detach a task from its DAG
-RESERVED_TASK_ARGS = frozenset({"task_id", "owner", "outlets", "inlets", "params", "dag", "task_group"})
+# task arguments airloom derives from the spec, or that would detach a task from its DAG or duplicate its defaults
+RESERVED_TASK_ARGS = frozenset({"task_id", "owner", "outlets", "inlets", "params", "dag", "task_group", "default_args"})
 # arguments airloom sets on every Cosmos task: full_refresh from the DAG's param, emit_datasets off because outlets
 # come from the manifest, vars from dbt_vars
 RESERVED_OPERATOR_ARGS = RESERVED_TASK_ARGS | {"full_refresh", "emit_datasets", "vars"}
@@ -222,6 +222,13 @@ class DltSpec(DagSpecBase):
     # keyed by the source's own resource names, which dlt checks when the DAG is built
     # omitted for a dlt source: all of the source's resources; required for a relation read
     resources: dict[str, DltResourceSpec] | None = Field(default=None, min_length=1)
+
+    @field_validator("resources")
+    @classmethod
+    def check_resources(cls, value: dict[str, DltResourceSpec] | None) -> dict[str, DltResourceSpec]:
+        if value is None:
+            raise ValueError("Resources must be a mapping when set; omit the key to load every resource")
+        return value
 
 
 class DbtSpec(DagSpecBase):

@@ -124,6 +124,49 @@ executor_config:
     assert pod.spec.init_containers[0].restart_policy == "Always"
 
 
+def test_a_misspelled_pod_override_field_is_an_error_at_the_field(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="source: demo\n",
+        new="""\
+source: demo
+executor_config:
+  pod_override:
+    spec:
+      containers: [{name: base}]
+      initContianers: [{name: proxy}]
+""",
+    )
+
+    error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
+
+    assert re.search(
+        r"dlt__demo\.airloom\.yaml:15:\d+: executor_config\.pod_override\.spec\.initContianers: Extra inputs are not permitted",
+        error,
+    )
+
+
+def test_a_null_pod_override_is_an_error_at_pod_override(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="source: demo\n",
+        new="""\
+source: demo
+executor_config:
+  pod_override: null
+""",
+    )
+
+    error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
+
+    assert re.search(
+        r"dlt__demo\.airloom\.yaml:12:\d+: Pod override must be a Kubernetes Pod mapping",
+        error,
+    )
+
+
 def test_spec_default_args_override_the_selected_defaults_set(tmp_path: Path) -> None:
     from airloom_demo.alerts import on_dbt_warning
 
@@ -143,22 +186,70 @@ default_args:
     task = load_dagbag(bundle).dags["dlt__demo"].get_task("load_first")
 
     assert (task.retries, task.execution_timeout) == (5, timedelta(seconds=60))
-    assert task.retry_delay == timedelta(seconds=300)
+    assert (task.retry_delay, task.queue) == (timedelta(seconds=300), "ingest")
     assert task.on_failure_callback == [on_dbt_warning]
 
 
-def test_invalid_spec_default_args_are_errors_at_the_spec(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("default_args", "expected"),
+    [
+        ("colour: blue", "default_args 'colour' is not an argument of Airflow's BaseOperator"),
+        (
+            "on_failure_callback: {alert_on_failure: true}",
+            "default_args 'on_failure_callback' must be a callable alias or a list of aliases",
+        ),
+        (
+            "on_failure_callback: [alert_on_failure, 7]",
+            "default_args 'on_failure_callback' must be a callable alias or a list of aliases",
+        ),
+        ("execution_timeout: .inf", "default_args 'execution_timeout' is not a representable duration"),
+        ("executor_config: []", "executor_config must be a mapping"),
+        ("default_args: {retries: 2}", "default_args 'default_args' is set by airloom"),
+    ],
+)
+def test_invalid_spec_default_args_are_errors_at_the_spec(tmp_path: Path, default_args: str, expected: str) -> None:
     bundle = copy_bundle(tmp_path)
     rewrite(
         bundle / "dags/demo/dlt__demo.airloom.yaml",
         old="source: demo\n",
-        new="source: demo\ndefault_args:\n  colour: blue\n",
+        new=f"source: demo\ndefault_args:\n  {default_args}\n",
+    )
+
+    error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
+
+    assert re.search(rf"dlt__demo\.airloom\.yaml:12:\d+: {re.escape(expected)}", error)
+
+
+def test_spec_default_args_null_clears_an_inherited_callback(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="source: demo\n",
+        new="source: demo\ndefault_args:\n  on_failure_callback: null\n",
+    )
+
+    task = load_dagbag(bundle).dags["dlt__demo"].get_task("load_first")
+    assert task.on_failure_callback == []
+
+
+def test_an_unknown_callback_alias_in_a_spec_list_points_at_its_element(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="source: demo\n",
+        new="""\
+source: demo
+default_args:
+  on_failure_callback:
+    - alert_on_failure
+    - missing
+""",
     )
 
     error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
 
     assert re.search(
-        r"dlt__demo\.airloom\.yaml:12:\d+: default_args 'colour' is not an argument of Airflow's BaseOperator",
+        r"dlt__demo\.airloom\.yaml:14:\d+: Callable 'missing' is not declared in the project file",
         error,
     )
 
@@ -195,6 +286,42 @@ executor_config: {pod_template_file: /opt/airflow/b.yaml}
 
     error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
     assert "executor_config is set in both the spec and its default_args" in error
+
+
+def test_empty_spec_executor_config_still_conflicts_with_default_args_executor_config(
+    tmp_path: Path,
+) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="source: demo\n",
+        new="""\
+source: demo
+default_args:
+  executor_config: {pod_template_file: /opt/airflow/a.yaml}
+executor_config: {}
+""",
+    )
+
+    error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
+    assert "executor_config is set in both the spec and its default_args" in error
+
+
+def test_empty_spec_executor_config_clears_the_defaults_set_executor_config(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "airloom.yaml",
+        old="      retries: 2\n",
+        new="      executor_config: {pod_template_file: /opt/airflow/pod.yaml}\n      retries: 2\n",
+    )
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="source: demo\n",
+        new="source: demo\nexecutor_config: {}\n",
+    )
+
+    task = load_dagbag(bundle).dags["dlt__demo"].get_task("load_first")
+    assert task.executor_config == {}
 
 
 @pytest.mark.parametrize(

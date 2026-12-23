@@ -5,6 +5,7 @@ resources when the DAG runs and loaded by a task each, and a `refresh` param.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -14,7 +15,7 @@ from typing import Any
 from airflow.sdk import DAG, Asset, Param
 from pydantic import BaseModel, ValidationError
 
-from airloom.errors import AirloomError
+from airloom.errors import AirloomError, Key
 from airloom.kinds.common import (
     create_dag,
     find_bundle_file,
@@ -25,7 +26,7 @@ from airloom.manifest import find_model, load_relations
 from airloom.operators import DltDecomposeOperator, DltSourceOperator
 from airloom.operators.dlt import REFRESH_MODES, check_load_arguments, derive_outlets
 from airloom.project import Project, import_attribute
-from airloom.spec import ConnectionSpec, DltResourceSpec, DltSpec, RelationsArgs
+from airloom.spec import ConnectionSpec, DefaultsSet, DltResourceSpec, DltSpec, RelationsArgs
 
 RELATION_SOURCE = "airloom.sources.relation:relation_source"
 # dlt reads a dotted cursor path as a column of another table, which a relation read alone does not have
@@ -74,7 +75,7 @@ def merge_connection_values(
     return {**connection_values, **spec_values}
 
 
-def derive_source_call(*, spec: DltSpec, connection: ConnectionSpec, path: Path) -> SourceCall:
+def derive_source_call(*, spec: DltSpec, connection: ConnectionSpec, path: Path, connection_key: Key) -> SourceCall:
     """A dlt source, called with the connection's config and the spec's arguments in the connection's section."""
     for name, resource in (spec.resources or {}).items():
         if resource.columns is not None:
@@ -89,11 +90,11 @@ def derive_source_call(*, spec: DltSpec, connection: ConnectionSpec, path: Path)
         factory = import_attribute(connection.type)
     except (ImportError, AttributeError) as exc:
         raise AirloomError(
-            path=path, message=f"Cannot import source {connection.type!r}: {exc}", key=("source",)
+            path=path, message=f"Cannot import source {connection.type!r}: {exc}", key=connection_key
         ) from exc
     if not isinstance(factory, SourceFactory):
         # only a dlt source factory takes the config section its secrets are read under
-        raise AirloomError(path=path, message=f"Source {connection.type!r} is not a @dlt.source", key=("source",))
+        raise AirloomError(path=path, message=f"Source {connection.type!r} is not a @dlt.source", key=connection_key)
     source_kwargs = merge_connection_values(
         connection_name=spec.source,
         field="source_kwargs",
@@ -196,17 +197,53 @@ def check_resource_names(*, spec: DltSpec, path: Path) -> None:
             ) from exc
 
 
+def derive_pipeline_prefix(*, spec: DltSpec, local_source: bool) -> str:
+    """Pipeline prefix: the source name for a shared source, the DAG ID for a local source."""
+    if not local_source:
+        return spec.source
+    if "." not in spec.dag_id:
+        return spec.dag_id
+    digest = hashlib.sha256(spec.dag_id.encode("utf-8")).hexdigest()[:8]
+    return f"{spec.dag_id.replace('.', '_')}__{digest}"
+
+
+def check_dlt_default_args(*, spec: DltSpec, defaults: DefaultsSet, project: Project, path: Path) -> None:
+    """Reject default_args values that break the generated dlt task graph."""
+    checks = {
+        "do_xcom_push": (False, "cannot be false"),
+        "multiple_outputs": (True, "cannot be true"),
+        "render_template_as_native_obj": (False, "cannot be false"),
+    }
+    for name, (invalid, problem) in checks.items():
+        if name in spec.default_args:
+            value = spec.default_args[name]
+            error_path = path
+            error_key: Key = ("default_args", name)
+        elif name in defaults.default_args:
+            value = defaults.default_args[name]
+            error_path = project.path
+            assert spec.defaults is not None
+            error_key = ("defaults", spec.defaults, "default_args", name)
+        else:
+            continue
+        if value is invalid:
+            raise AirloomError(path=error_path, message=f"default_args {name!r} {problem} for kind: dlt", key=error_key)
+
+
 def build_dlt_dag(*, spec: DltSpec, project: Project, path: Path) -> DAG:
     check_resource_names(spec=spec, path=path)
     connection = project.resolve_connection(spec.source, referenced_from=path, key=("source",))
+    local_source = spec.source in spec.connections and connection.is_source
     if connection.is_source:
-        call = derive_source_call(spec=spec, connection=connection, path=path)
+        connection_key: Key = ("connections", spec.source, "type") if local_source else ("source",)
+        call = derive_source_call(spec=spec, connection=connection, path=path, connection_key=connection_key)
     else:
         call = derive_relation_call(spec=spec, project=project, path=path)
     resource_group = (
         None if spec.resources is None else {name: dump_resource(resource) for name, resource in spec.resources.items()}
     )
     defaults = load_spec_defaults(spec=spec, kind="dlt", uses=frozenset({"dlt_config"}), project=project, path=path)
+    check_dlt_default_args(spec=spec, defaults=defaults, project=project, path=path)
     dlt_config = {**defaults.dlt_config, **spec.dlt_config}
     own_params = {
         "refresh": Param(
@@ -239,7 +276,11 @@ def build_dlt_dag(*, spec: DltSpec, project: Project, path: Path) -> DAG:
             "outlets": derive_outlets(destination=destination, dataset_name=spec.dataset),
         }
         # the first group loads alone, creating the dataset and dlt's own tables, and hands the others on
-        first = DltDecomposeOperator(task_id="load_first", pipeline_prefix=spec.source, **load)
+        first = DltDecomposeOperator(
+            task_id="load_first",
+            pipeline_prefix=derive_pipeline_prefix(spec=spec, local_source=local_source),
+            **load,
+        )
         # each other group's resources and pipeline are what the first task returns
         shared = {name: value for name, value in load.items() if name != "resource_group"}
         DltSourceOperator.partial(task_id="load", map_index_template=GROUP_LABEL, **shared).expand_kwargs(first.output)

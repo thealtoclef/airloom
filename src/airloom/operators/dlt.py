@@ -161,7 +161,7 @@ class DltLoadOperator(BaseOperator):
         """The source called with its arguments, its resources selected."""
         source = call_source(source=self.source, source_section=self.source_section, source_kwargs=self.source_kwargs)
         if self.resource_group is None:
-            return source
+            return source.with_resources(*source.resources)
         return source.with_resources(*self.resource_group)
 
     def load(self, *, context: Any, group: Any, pipeline_name: str) -> dict[str, Any]:

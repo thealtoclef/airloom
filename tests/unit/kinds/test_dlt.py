@@ -5,6 +5,7 @@ loads the first, then a task mapped over the others, each group under its own pi
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +66,51 @@ def test_spec_dlt_config_overrides_the_defaults_set(tmp_path: Path) -> None:
     assert load_argument(load_dagbag(bundle).dags["dlt__demo"], "dlt_config") == (config, config)
 
 
+@pytest.mark.parametrize(
+    ("default_args", "expected"),
+    [
+        ("do_xcom_push: false", "default_args 'do_xcom_push' cannot be false for kind: dlt"),
+        ("multiple_outputs: true", "default_args 'multiple_outputs' cannot be true for kind: dlt"),
+        (
+            "render_template_as_native_obj: false",
+            "default_args 'render_template_as_native_obj' cannot be false for kind: dlt",
+        ),
+    ],
+)
+def test_dlt_spec_rejects_default_args_that_break_its_tasks(tmp_path: Path, default_args: str, expected: str) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="source: demo\n",
+        new=f"source: demo\ndefault_args:\n  {default_args}\n",
+    )
+
+    error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
+    assert re.search(rf"dlt__demo\.airloom\.yaml:12:\d+: {re.escape(expected)}", error)
+
+
+def test_dlt_spec_override_can_repair_a_defaults_set(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "airloom.yaml",
+        old="      retries: 2\n",
+        new="      do_xcom_push: false\n      retries: 2\n",
+    )
+
+    error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
+    assert "airloom.yaml:7:" in error
+    assert "default_args 'do_xcom_push' cannot be false for kind: dlt" in error
+
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="source: demo\n",
+        new="source: demo\ndefault_args:\n  do_xcom_push: true\n",
+    )
+
+    task = load_dagbag(bundle).dags["dlt__demo"].get_task("load_first")
+    assert task.do_xcom_push is True
+
+
 @pytest.mark.parametrize(("value", "mode"), [(None, None), ("drop_data", "drop_data")])
 def test_refresh_mode_is_parsed(value, mode) -> None:
     from airloom.operators.dlt import parse_refresh_mode
@@ -96,7 +142,49 @@ connections:
 
     assert load_argument(dag, "source") == ("airloom_demo.sources:demo_source",) * 2
     assert load_argument(dag, "source_section") == ("demo_local",) * 2
-    assert dag.get_task("load_first").pipeline_prefix == "demo_local"
+    assert dag.get_task("load_first").pipeline_prefix == "dlt__demo"
+
+
+def test_local_sources_with_the_same_name_are_namespaced_by_dag(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    spec = bundle / "dags/demo/dlt__demo.airloom.yaml"
+    rewrite(
+        spec,
+        old="source: demo\n",
+        new="""\
+source: shop
+connections:
+  shop:
+    type: airloom_demo.sources:demo_source
+""",
+    )
+    other = bundle / "dags/demo/dlt__other.airloom.yaml"
+    other.write_text(spec.read_text().replace("dag_id: dlt__demo", "dag_id: dlt__other"))
+
+    dags = load_dagbag(bundle).dags
+    assert dags["dlt__demo"].get_task("load_first").pipeline_prefix == "dlt__demo"
+    assert dags["dlt__other"].get_task("load_first").pipeline_prefix == "dlt__other"
+
+
+@pytest.mark.parametrize(
+    ("connection_type", "expected"),
+    [
+        ("nope.module:src", "Cannot import source 'nope.module:src'"),
+        ("airloom_demo.alerts:on_failure", "Source 'airloom_demo.alerts:on_failure' is not a @dlt.source"),
+    ],
+)
+def test_an_invalid_local_source_is_an_error_at_its_connection_type(
+    tmp_path: Path, connection_type: str, expected: str
+) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="source: demo\n",
+        new=f"source: local\nconnections:\n  local:\n    type: {connection_type}\n",
+    )
+
+    error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
+    assert re.search(rf"dlt__demo\.airloom\.yaml:13:\d+: {re.escape(expected)}", error)
 
 
 def test_a_spec_cannot_declare_a_connection_that_shadows_the_project_file(tmp_path: Path) -> None:
@@ -133,6 +221,27 @@ connections:
     dag = load_dagbag(bundle).dags["dlt__demo"]
 
     assert load_argument(dag, "outlets") == ([AssetAlias("duckdb://local/demo")],) * 2
+
+
+def test_explicit_null_resources_is_an_error(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="""\
+resources:
+  users: {}
+  user_details: {}
+  orders:
+    hints: {primary_key: [id], write_disposition: merge}
+""",
+        new="resources: null\n",
+    )
+
+    error = load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]
+    assert re.search(
+        r"dlt__demo\.airloom\.yaml:15:\d+: resources: Value error, Resources must be a mapping when set",
+        error,
+    )
 
 
 def test_omitting_resources_selects_every_resource_of_a_dlt_source(tmp_path: Path) -> None:

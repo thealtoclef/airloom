@@ -38,14 +38,18 @@ default_args:
 tags: [ingest]
 ```
 
-- A name must be a parameter of the Task SDK's `BaseOperator`; anything else is an error at its line in
-  `airloom.yaml`.
+- A name must be a parameter of the Task SDK's `BaseOperator`; anything else is an error at its line in the file
+  that declares it.
 - Arguments typed as a duration (`retry_delay`, `max_retry_delay`, `execution_timeout`) take seconds.
-- Callback arguments (`on_*_callback`) take a callable alias or a list of aliases from `airloom.yaml`.
+- Callback arguments (`on_*_callback`) take a callable alias from `airloom.yaml`, a list of aliases, or `null` to
+  clear one inherited from the defaults set.
 - Arguments airloom sets itself are errors: `task_id`, `owner` (from the spec), `outlets`, `inlets`, `params`,
-  `dag`, `task_group`.
-- A Kubernetes `executor_config.pod_override` is a Pod mapping. Airflow's Kubernetes provider deserializes it
-  into the `V1Pod` accepted by KubernetesExecutor. The executor, not airloom, merges it with the base pod.
+  `dag`, `task_group`, `default_args`.
+- `kind: dlt` rejects `do_xcom_push: false`, `multiple_outputs: true` and `render_template_as_native_obj: false`:
+  its first task passes its groups to the mapped task through an XCom list rendered with native Jinja.
+- A Kubernetes `executor_config.pod_override` is a Pod mapping validated against the Kubernetes model; unknown
+  Pod fields are errors. Airflow's Kubernetes provider deserializes it into the `V1Pod` accepted by
+  KubernetesExecutor. The executor, not airloom, merges it with the base pod.
 - Every other value is passed as written. A `pod_template_file` is a path on the scheduler and workers, typically
   baked into the image. A bundle path would differ per host and per bundle version, so templates are not read
   from the bundle.

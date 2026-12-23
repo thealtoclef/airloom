@@ -137,6 +137,17 @@ def test_omitting_a_resource_group_selects_all_source_resources() -> None:
     assert set(source.selected_resources) == {"users", "user_details", "orders"}
 
 
+def test_omitting_a_resource_group_selects_resources_deselected_by_the_source() -> None:
+    source = prepare(
+        build_operator(
+            source="tests.unit.operators.selection_source:selection_source",
+            resource_group=None,
+        )
+    )
+
+    assert set(source.selected_resources) == {"hidden", "visible"}
+
+
 def test_incremental_hint_reaches_dlt_as_its_arguments() -> None:
     operator = build_operator(
         source_kwargs={"api_token": "token"},
