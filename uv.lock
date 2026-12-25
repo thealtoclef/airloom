@@ -288,7 +288,7 @@ test = [
 requires-dist = [
     { name = "apache-airflow", specifier = ">=3.4,<3.5" },
     { name = "astronomer-cosmos", marker = "extra == 'dbt'", specifier = ">=1.16" },
-    { name = "dlt-core", extras = ["parquet"], marker = "extra == 'dlt'", specifier = "==202612.23.1" },
+    { name = "dlt-core", extras = ["parquet"], marker = "extra == 'dlt'", specifier = "==202612.25.0" },
     { name = "pydantic", specifier = ">=2.14" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "typer", specifier = ">=0.27" },
@@ -303,7 +303,7 @@ lint = [
 test = [
     { name = "apache-airflow-providers-cncf-kubernetes", specifier = ">=12.0" },
     { name = "astronomer-cosmos", specifier = ">=1.16" },
-    { name = "dlt-core", extras = ["duckdb", "parquet"], specifier = "==202612.23.1" },
+    { name = "dlt-core", extras = ["duckdb", "parquet"], specifier = "==202612.25.0" },
     { name = "pytest", specifier = ">=9.2" },
 ]
 
@@ -1130,7 +1130,7 @@ wheels = [
 
 [[package]]
 name = "dlt-core"
-version = "202612.23.1"
+version = "202612.25.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -1162,9 +1162,9 @@ dependencies = [
     { name = "tzdata" },
     { name = "win-precise-time", marker = "python_full_version < '3.13' and os_name == 'nt'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/39/08/12fcc3568ef014543d62501b28e38ae44c44b0b741f0528692d216d40b12/dlt_core-202612.23.1.tar.gz", hash = "sha256:f4eac6c562b612bba82d07071df44d5f3fe6a98c854a34420eef1393e2886892", size = 1468821, upload-time = "2026-12-23T07:17:00.466Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d2/f1/a6a96d85ae6e5fd5cf68dfd4f71afb99d1e78df2dffa1872b13648e6e3cf/dlt_core-202612.25.0.tar.gz", hash = "sha256:2301d93d9a574e18f2d1ac77357c409e2d6f8299fa7dfec9082dba92b759e062", size = 1474261, upload-time = "2026-12-25T09:13:00.133Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2e/60/4505d4e7ff71f1022f00784daf207b3712a9b293971d21258663c623fde5/dlt_core-202612.23.1-py3-none-any.whl", hash = "sha256:9d55e60bf830d925ab519f21548eb85528b9b91df9e9a3714bcc7655d0259c1f", size = 1788277, upload-time = "2026-12-23T07:16:57.649Z" },
+    { url = "https://files.pythonhosted.org/packages/b8/a9/3ed0dad4b8bee525ca633700f5aed80caa7273ca896f937deb11043efd11/dlt_core-202612.25.0-py3-none-any.whl", hash = "sha256:9819c62a4670143827f785dd9cb7cfe3133f32beccc9126e3ccb2398e90fb38b", size = 1794402, upload-time = "2026-12-25T09:12:58.025Z" },
 ]
 
 [package.optional-dependencies]

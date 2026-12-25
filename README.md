@@ -223,6 +223,30 @@ name its project, host or file there; a `@dlt.destination` sink keeps no table a
 Every dlt DAG has a `refresh` param (`drop_sources`, `drop_resources`, `drop_data`) to reset its
 pipelines for one run, and every dbt DAG a `full_refresh` param that passes `--full-refresh` to dbt.
 
+A dlt replication source can split its initial snapshot across runs with `max_snapshot_chunks_per_run` in
+`source_kwargs`. `loop` repeats the DAG's loads in an Airflow task loop until no initial snapshot is pending, each
+iteration a dlt run with its own task instances, timeout and logs. Without `max_snapshot_chunks_per_run` a snapshot
+completes in one run, so the loop stops after its first iteration. Once the snapshot is complete, a DAG run is one
+iteration.
+
+```yaml
+source_kwargs:
+  max_snapshot_chunks_per_run: 20
+loop:
+  max_iterations: 20
+```
+
+`max_iterations` is required. One DAG run loads at most `max_iterations × max_snapshot_chunks_per_run` chunks: with
+chunks of 100k rows, 20 × 20 × 100k = 40M rows. A DAG run that reaches `max_iterations` with a snapshot still pending
+succeeds, with the reason shown on its last iteration: every iteration committed its progress, and the next DAG run
+continues the snapshot.
+
+Each iteration emits its tables' asset events, so a DAG scheduled on them can start before the snapshot is
+complete, as it can when a snapshot is split across DAG runs without a loop.
+
+Reset a looped DAG with the `refresh` param, which applies to the first iteration only. A source's own reset
+argument in `source_kwargs` is passed to every run, so it restarts the snapshot every iteration.
+
 ## CLI
 
 ```bash

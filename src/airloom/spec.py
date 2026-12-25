@@ -209,6 +209,13 @@ class DagSpecBase(StrictModel):
     executor_config: dict[str, Any] = Field(default_factory=dict)
 
 
+class DltLoopSpec(StrictModel):
+    """Repeat a dlt DAG's load while a pipeline's last run left an initial snapshot for its next run."""
+
+    # Airflow requires an upper bound; reaching it with a snapshot pending ends the DAG run, the next continues it
+    max_iterations: int = Field(gt=0)
+
+
 class DltSpec(DagSpecBase):
     """Resources loaded with dlt from a source connection into a destination connection's dataset."""
 
@@ -222,6 +229,7 @@ class DltSpec(DagSpecBase):
     # keyed by the source's own resource names, which dlt checks when the DAG is built
     # omitted for a dlt source: all of the source's resources; required for a relation read
     resources: dict[str, DltResourceSpec] | None = Field(default=None, min_length=1)
+    loop: DltLoopSpec | None = None
 
     @field_validator("resources")
     @classmethod

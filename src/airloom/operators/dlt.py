@@ -6,7 +6,8 @@ import tempfile
 from collections.abc import Mapping
 from typing import Any, Literal, get_args
 
-from airflow.sdk import Asset, AssetAlias, BaseOperator
+from airflow.sdk import Asset, AssetAlias, BaseOperator, LoopDecision, TriggerRule
+from airflow.sdk.exceptions import AirflowFailException
 
 from airloom.assets import locate_destination
 from airloom.spec import NamedDestination, ResourceSpec, SourceSettings
@@ -20,6 +21,10 @@ RUN_CONFIG = {
     "load.raise_on_failed_jobs": True,
     "destination.truncate_tables_on_staging_destination_before_load": False,
 }
+
+
+# the XCom key a load inside a loop reports, true when its pipeline's last run left an initial snapshot for the next
+SNAPSHOT_PENDING_KEY = "snapshot_pending"
 
 
 RefreshMode = Literal["drop_sources", "drop_resources", "drop_data"]
@@ -91,6 +96,21 @@ def derive_outlets(*, destination: Mapping[str, Any], dataset_name: str) -> list
     return [] if location is None else [AssetAlias(location.dataset_uri(dataset_name))]
 
 
+def is_snapshot_complete(*, loop: Any) -> LoopDecision:
+    """
+    Stop the loop once no load of the iteration left an initial snapshot for the next. At the last iteration it
+    stops with the snapshot pending: the loads committed their progress and the next DAG run continues it.
+    """
+    # no result means check_snapshot did not run: stopping would pass an unknown snapshot as complete
+    if loop.result is None:
+        raise AirflowFailException("The snapshot check returned no result for this iteration")
+    if not loop.result:
+        return LoopDecision(stop=True)
+    if loop.index >= loop.max_iterations:
+        return LoopDecision(stop=True, reason="An initial snapshot continues in the next DAG run")
+    return LoopDecision(stop=False, reason="An initial snapshot continues in the next iteration")
+
+
 def list_written_tables(pipeline: Any) -> list[str]:
     """The tables the pipeline's last run extracted rows into, without dlt's own; nested tables are their parent's."""
     own = set(pipeline.default_schema.dlt_table_names())
@@ -122,6 +142,9 @@ class DltLoadOperator(BaseOperator):
     `destination` is a dlt destination type and its factory's arguments under `name`, the destination name dlt
     reads its config and secrets under. `source_section` is the config section the source reads its config and
     secrets under, its own when unset. Secrets are dlt's to resolve, from any of its config providers.
+
+    Inside a task loop, `refresh` applies to the first iteration only, and each load reports through an XCom
+    whether its pipeline's last run left an initial snapshot for the next.
     """
 
     template_fields = ("refresh",)
@@ -167,8 +190,14 @@ class DltLoadOperator(BaseOperator):
     def load(self, *, context: Any, group: Any, pipeline_name: str) -> dict[str, Any]:
         """Run one group of the called source under its pipeline, and emit an asset event per table it wrote."""
         import dlt
+        from dlt.sources.helpers.replication.cdcx import is_initial_snapshot_pending
 
         refresh = parse_refresh_mode(self.refresh)
+        loop = context.get("loop")
+        # a refresh resets the pipelines once per DAG run, in any task loop: repeating it would restart the
+        # snapshot every iteration
+        if loop is not None and loop.index > 1:
+            refresh = None
         self.log.info(
             "Loading resources %s with pipeline %s, refresh %s", list(group.selected_resources), pipeline_name, refresh
         )
@@ -191,6 +220,8 @@ class DltLoadOperator(BaseOperator):
             load_info = pipeline.run(source, refresh=refresh)  # ty: ignore[invalid-argument-type]
             self.log.info("%s", load_info)
             tables = list_written_tables(pipeline)
+            if loop is not None:
+                context["ti"].xcom_push(key=SNAPSHOT_PENDING_KEY, value=is_initial_snapshot_pending(pipeline))
         self.emit_table_events(outlet_events=context["outlet_events"], tables=tables)
         return {"pipeline_name": pipeline_name, "loads_ids": list(load_info.loads_ids), "tables": tables}
 
@@ -288,3 +319,21 @@ class DltDecomposeOperator(DltLoadOperator):
 
     def name_pipeline(self, group: Any) -> str:
         return f"{self.pipeline_prefix}__{'__'.join(find_roots(group))}"
+
+
+class DltLoopCheckOperator(BaseOperator):
+    """
+    The last task of a loop over a dlt DAG's loads: returns whether any load of the iteration left an initial
+    snapshot for the next. It runs when the mapped loads are skipped because the source has one group.
+    """
+
+    ui_color = "#e8f1fb"
+
+    def __init__(self, *, load_task_ids: list[str], **kwargs: Any) -> None:
+        kwargs.setdefault("trigger_rule", TriggerRule.NONE_FAILED)
+        super().__init__(**kwargs)
+        self.load_task_ids = load_task_ids
+
+    def execute(self, context: Any) -> bool:
+        # a skipped mapped task pulls as None
+        return any(context["ti"].xcom_pull(task_ids=self.load_task_ids, key=SNAPSHOT_PENDING_KEY))

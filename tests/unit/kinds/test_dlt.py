@@ -467,6 +467,14 @@ resources:
     assert "A connection read for its relations needs at least one resource" in error
 
 
+def test_a_relation_read_cannot_loop(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(bundle / RELATIONS_SPEC, old="dataset: crm\n", new="dataset: crm\nloop: {max_iterations: 3}\n")
+
+    error = load_dagbag(bundle).import_errors[RELATIONS_SPEC]
+    assert "A loop repeats a dlt source's loads; a relation read has no initial snapshot to continue" in error
+
+
 def test_a_connection_read_for_relations_must_hold_them(tmp_path: Path) -> None:
     bundle = copy_bundle(tmp_path)
     rewrite(
@@ -479,3 +487,36 @@ def test_a_connection_read_for_relations_must_hold_them(tmp_path: Path) -> None:
         "5:9: Connection 'warehouse' is a filesystem destination, which holds no relations"
         in (load_dagbag(bundle).import_errors[RELATIONS_SPEC])
     )
+
+
+def test_a_loop_repeats_the_loads_until_no_initial_snapshot_is_pending(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="dataset: demo\n",
+        new="dataset: demo\nloop:\n  max_iterations: 40\n",
+    )
+
+    dag = load_dagbag(bundle).dags["dlt__demo"]
+
+    group = dag.task_group_dict["load_loop"]
+    assert group.max_iterations == 40
+    check = dag.get_task("load_loop.check_snapshot")
+    assert check.load_task_ids == ["load_loop.load_first", "load_loop.load"]
+    assert check.upstream_task_ids == {"load_loop.load"}
+    assert dag.get_task("load_loop.is_snapshot_complete").upstream_task_ids == {"load_loop.check_snapshot"}
+
+
+@pytest.mark.parametrize(
+    ("loop", "expected"),
+    [
+        ("{max_iterations: 0}", "15:24: loop.max_iterations: Input should be greater than 0"),
+        ("{}", "15:7: loop.max_iterations: Field required"),
+        ("{max_iterations: 3, until: done}", "15:34: loop.until: Extra inputs are not permitted"),
+    ],
+)
+def test_an_invalid_loop_fails(tmp_path: Path, loop: str, expected: str) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(bundle / "dags/demo/dlt__demo.airloom.yaml", old="dataset: demo\n", new=f"dataset: demo\nloop: {loop}\n")
+
+    assert expected in load_dagbag(bundle).import_errors["dags/demo/dlt__demo.airloom.yaml"]

@@ -1,4 +1,7 @@
-"""How DltDecomposeOperator splits a source into groups, what DltSourceOperator hands to dlt, and the assets it emits."""
+"""
+How DltDecomposeOperator splits a source into groups, what DltSourceOperator hands to dlt, the assets it emits,
+and how a load inside a loop reports an initial snapshot left for the next iteration.
+"""
 
 from __future__ import annotations
 
@@ -9,10 +12,11 @@ from typing import Any
 import duckdb
 import pytest
 from airflow.sdk import AssetAlias
+from airflow.sdk.exceptions import AirflowFailException
 from airflow.sdk.execution_time.context import OutletEventAccessors
 from dlt.common.configuration.exceptions import ConfigFieldMissingException
 
-from airloom.operators.dlt import DltDecomposeOperator, DltSourceOperator
+from airloom.operators.dlt import DltDecomposeOperator, DltLoopCheckOperator, DltSourceOperator, is_snapshot_complete
 
 BIGQUERY = {"name": "lake", "type": "bigquery", "config": {"project_id": "analytics", "location": "asia-southeast1"}}
 
@@ -247,3 +251,110 @@ def test_each_table_a_run_writes_is_an_asset_event_through_the_alias(tmp_path: P
         "duckdb://w/shop/customers",
         "duckdb://w/shop/orders",
     ]
+
+
+class FakeLoop:
+    def __init__(self, *, index: int, result: Any = None, max_iterations: int = 10) -> None:
+        self.index = index
+        self.result = result
+        self.max_iterations = max_iterations
+
+
+class FakeTaskInstance:
+    def __init__(self, pulled: list[Any] | None = None) -> None:
+        self.pushed: dict[str, Any] = {}
+        self.pulled = pulled or []
+
+    def xcom_push(self, *, key: str, value: Any) -> None:
+        self.pushed[key] = value
+
+    def xcom_pull(self, *, task_ids: list[str], key: str) -> list[Any]:
+        return self.pulled
+
+
+@pytest.mark.parametrize("pending", [True, False], ids=["pending", "complete"])
+def test_a_load_in_a_loop_reports_whether_a_snapshot_is_pending(tmp_path: Path, pending: bool) -> None:
+    operator = DltSourceOperator(
+        task_id="cdc",
+        source="tests.unit.operators.snapshot_source:snapshot_source",
+        source_kwargs={"pending": pending},
+        resource_group={"cdc": {}},
+        pipeline_name="snapshot__cdc",
+        destination=duckdb_destination(tmp_path),
+        dataset_name="replica",
+    )
+    ti = FakeTaskInstance()
+
+    operator.execute(context={"outlet_events": OutletEventAccessors(), "loop": FakeLoop(index=1), "ti": ti})
+
+    assert ti.pushed == {"snapshot_pending": pending}
+
+
+def test_a_load_outside_a_loop_reports_nothing(tmp_path: Path) -> None:
+    operator = DltSourceOperator(
+        task_id="cdc",
+        source="tests.unit.operators.snapshot_source:snapshot_source",
+        resource_group={"cdc": {}},
+        pipeline_name="snapshot__cdc",
+        destination=duckdb_destination(tmp_path),
+        dataset_name="replica",
+    )
+    ti = FakeTaskInstance()
+
+    operator.execute(context={"outlet_events": OutletEventAccessors(), "ti": ti})
+
+    assert ti.pushed == {}
+
+
+@pytest.mark.parametrize(("index", "expected"), [(1, "drop_sources"), (2, "None")], ids=["first", "later"])
+def test_refresh_applies_to_the_first_iteration_only(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], index: int, expected: str
+) -> None:
+    operator = DltSourceOperator(
+        task_id="cdc",
+        source="tests.unit.operators.snapshot_source:snapshot_source",
+        resource_group={"cdc": {}},
+        pipeline_name="snapshot__cdc",
+        destination=duckdb_destination(tmp_path),
+        dataset_name="replica",
+        refresh="drop_sources",
+    )
+
+    operator.execute(
+        context={"outlet_events": OutletEventAccessors(), "loop": FakeLoop(index=index), "ti": FakeTaskInstance()}
+    )
+
+    output = capfd.readouterr()
+    assert f"with pipeline snapshot__cdc, refresh {expected}" in output.out + output.err
+
+
+@pytest.mark.parametrize(
+    ("pulled", "expected"), [([False, None], False), ([False, True], True), ([], False)], ids=["none", "one", "empty"]
+)
+def test_the_loop_check_returns_whether_any_load_left_a_snapshot(pulled: list[Any], expected: bool) -> None:
+    check = DltLoopCheckOperator(task_id="check_snapshot", load_task_ids=["load_first", "load"])
+
+    assert check.execute(context={"ti": FakeTaskInstance(pulled)}) is expected
+
+
+@pytest.mark.parametrize(("result", "stop"), [(True, False), (False, True)], ids=["pending", "complete"])
+def test_the_loop_stops_once_no_snapshot_is_pending(result: bool, stop: bool) -> None:
+    assert is_snapshot_complete(loop=FakeLoop(index=1, result=result)).stop is stop
+
+
+def test_the_last_iteration_stops_with_the_snapshot_pending() -> None:
+    decision = is_snapshot_complete(loop=FakeLoop(index=3, result=True, max_iterations=3))
+
+    assert decision.stop is True
+    assert decision.reason == "An initial snapshot continues in the next DAG run"
+
+
+def test_a_missing_snapshot_check_fails_the_loop() -> None:
+    with pytest.raises(AirflowFailException, match="The snapshot check returned no result for this iteration"):
+        is_snapshot_complete(loop=FakeLoop(index=1, result=None))
+
+
+def test_the_loop_check_takes_a_trigger_rule() -> None:
+    check = DltLoopCheckOperator(task_id="check_snapshot", load_task_ids=["load_first"], trigger_rule="all_done")
+
+    assert check.trigger_rule == "all_done"

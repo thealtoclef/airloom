@@ -1,4 +1,7 @@
-"""`kind: dlt` on a real metadata DB: a real dlt load into DuckDB, its assets, and an asset-triggered consumer."""
+"""
+`kind: dlt` on a real metadata DB: a real dlt load into DuckDB, its assets, an asset-triggered consumer, and a loop
+over an initial snapshot.
+"""
 
 from __future__ import annotations
 
@@ -17,6 +20,7 @@ def test_specs_are_serialized_without_import_errors(deployment: Deployment) -> N
         "consumer__demo_orders",
         "dbt__demo",
         "dlt__demo",
+        "dlt__snapshot",
         "reverse_etl__demo",
     }
     assert deployment.query_metadata("select count(*) from import_error") == [(0,)]
@@ -61,3 +65,24 @@ def test_refresh_param_reaches_dlt(deployment: Deployment, loaded: subprocess.Co
     output = result.stdout + result.stderr
     for resources, task in ((["users", "user_details"], "users"), (["orders"], "orders")):
         assert f"Loading resources {resources} with pipeline demo__{task}, refresh drop_sources" in output
+
+
+def test_a_loop_repeats_the_loads_and_the_next_dag_run_continues_the_snapshot(deployment: Deployment) -> None:
+    first = deployment.airflow("dags", "test", "dlt__snapshot", "2026-01-01")
+    assert first.returncode == 0, first.stdout[-3000:]
+    # the snapshot takes three runs: the first DAG run stops at max_iterations with it pending, and succeeds
+    assert "An initial snapshot continues in the next DAG run" in first.stdout + first.stderr
+    second = deployment.airflow("dags", "test", "dlt__snapshot", "2026-01-02")
+    assert second.returncode == 0, second.stdout[-3000:]
+    loads = (
+        "select r.logical_date, count(*), min(t.state), max(t.state) from task_instance t"
+        " join dag_run r on r.run_id = t.run_id and r.dag_id = t.dag_id"
+        " where t.dag_id = 'dlt__snapshot' and t.task_id = 'load_loop.load_first' group by 1 order by 1"
+    )
+    iterations = [(count, low, high) for _, count, low, high in deployment.query_metadata(loads)]
+    assert iterations == [(2, "success", "success"), (1, "success", "success")]
+    runs = "select state from dag_run where dag_id = 'dlt__snapshot' order by logical_date"
+    assert deployment.query_metadata(runs) == [("success",), ("success",)]
+    with duckdb.connect(str(deployment.warehouse), read_only=True) as warehouse:
+        ids = warehouse.sql("select id from snapshot.cdc order by 1").fetchall()
+    assert ids == [(1,), (2,), (3,)]

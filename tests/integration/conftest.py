@@ -25,6 +25,23 @@ AIRFLOW = str(Path(sys.executable).parent / "airflow")
 # the latest dbt 1.x with its DuckDB adapter
 DBT_REQUIREMENTS = ("dbt-core==1.12.8", "dbt-duckdb==1.11.1")
 DBT_PROJECT = FIXTURES / "dbt_projects" / "demo"
+SNAPSHOT_SPEC = """\
+kind: dlt
+dag_id: dlt__snapshot
+owner: data-platform
+defaults: ingest
+schedule:
+  cron: "0 3 * * *"
+  timezone: Asia/Ho_Chi_Minh
+connections:
+  snapshot:
+    type: snapshot_loop:snapshot_source
+source: snapshot
+destination: warehouse
+dataset: snapshot
+loop:
+  max_iterations: 2
+"""
 
 
 @dataclass(frozen=True)
@@ -67,12 +84,14 @@ def deployment(tmp_path_factory: pytest.TempPathFactory, dbt_executable: Path) -
     spec = bundle / "dags/demo/dbt__demo.airloom.yaml"
     rewrite(spec, old="project_dir: /opt/dbt/demo", new=f"project_dir: {DBT_PROJECT}")
     rewrite(spec, old="dbt_executable: dbt", new=f"dbt_executable: {dbt_executable}")
+    # a looped dlt DAG over a source whose snapshot takes three runs, two iterations per DAG run
+    (bundle / "dags/demo/dlt__snapshot.airloom.yaml").write_text(SNAPSHOT_SPEC)
     env = {
         **os.environ,
         **AIRFLOW_ENV,
         "AIRFLOW_HOME": str(root / "home"),
         "AIRFLOW__CORE__DAGS_FOLDER": str(bundle),
-        "PYTHONPATH": str(SOURCES),
+        "PYTHONPATH": os.pathsep.join([str(SOURCES), str(Path(__file__).parent / "sources")]),
         "SOURCES__DEMO__API_TOKEN": "demo-token",
         "AIRLOOM_DEMO_DUCKDB": str(warehouse),
         "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",

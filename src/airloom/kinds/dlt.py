@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from airflow.sdk import DAG, Asset, Param
+from airflow.sdk import DAG, Asset, Param, task_group
 from pydantic import BaseModel, ValidationError
 
 from airloom.errors import AirloomError, Key
@@ -23,8 +23,8 @@ from airloom.kinds.common import (
     resolve_relation_destination,
 )
 from airloom.manifest import find_model, load_relations
-from airloom.operators import DltDecomposeOperator, DltSourceOperator
-from airloom.operators.dlt import REFRESH_MODES, check_load_arguments, derive_outlets
+from airloom.operators import DltDecomposeOperator, DltLoopCheckOperator, DltSourceOperator
+from airloom.operators.dlt import REFRESH_MODES, check_load_arguments, derive_outlets, is_snapshot_complete
 from airloom.project import Project, import_attribute
 from airloom.spec import ConnectionSpec, DefaultsSet, DltResourceSpec, DltSpec, RelationsArgs
 
@@ -238,6 +238,12 @@ def build_dlt_dag(*, spec: DltSpec, project: Project, path: Path) -> DAG:
         connection_key: Key = ("connections", spec.source, "type") if local_source else ("source",)
         call = derive_source_call(spec=spec, connection=connection, path=path, connection_key=connection_key)
     else:
+        if spec.loop is not None:
+            raise AirloomError(
+                path=path,
+                message="A loop repeats a dlt source's loads; a relation read has no initial snapshot to continue",
+                key=("loop",),
+            )
         call = derive_relation_call(spec=spec, project=project, path=path)
     resource_group = (
         None if spec.resources is None else {name: dump_resource(resource) for name, resource in spec.resources.items()}
@@ -275,13 +281,28 @@ def build_dlt_dag(*, spec: DltSpec, project: Project, path: Path) -> DAG:
             "inlets": list(call.inlets),
             "outlets": derive_outlets(destination=destination, dataset_name=spec.dataset),
         }
-        # the first group loads alone, creating the dataset and dlt's own tables, and hands the others on
-        first = DltDecomposeOperator(
-            task_id="load_first",
-            pipeline_prefix=derive_pipeline_prefix(spec=spec, local_source=local_source),
-            **load,
-        )
-        # each other group's resources and pipeline are what the first task returns
-        shared = {name: value for name, value in load.items() if name != "resource_group"}
-        DltSourceOperator.partial(task_id="load", map_index_template=GROUP_LABEL, **shared).expand_kwargs(first.output)
+        pipeline_prefix = derive_pipeline_prefix(spec=spec, local_source=local_source)
+        if spec.loop is None:
+            add_load_tasks(load=load, pipeline_prefix=pipeline_prefix)
+        else:
+
+            @task_group(group_id="load_loop")
+            def load_loop() -> None:
+                first, rest = add_load_tasks(load=load, pipeline_prefix=pipeline_prefix)
+                rest >> DltLoopCheckOperator(task_id="check_snapshot", load_task_ids=[first.task_id, rest.task_id])
+
+            load_loop.loop(max_iterations=spec.loop.max_iterations, until=is_snapshot_complete)
     return dag
+
+
+def add_load_tasks(*, load: dict[str, Any], pipeline_prefix: str) -> tuple[DltDecomposeOperator, Any]:
+    """The first group's task and the task mapped over the other groups, in the current DAG or task group."""
+    # the mapped task is Any: the Task SDK exports no public type for a mapped operator
+    # the first group loads alone, creating the dataset and dlt's own tables, and hands the others on
+    first = DltDecomposeOperator(task_id="load_first", pipeline_prefix=pipeline_prefix, **load)
+    # each other group's resources and pipeline are what the first task returns
+    shared = {name: value for name, value in load.items() if name != "resource_group"}
+    rest = DltSourceOperator.partial(task_id="load", map_index_template=GROUP_LABEL, **shared).expand_kwargs(
+        first.output
+    )
+    return first, rest
