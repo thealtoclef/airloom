@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from airflow.dag_processing.dagbag import DagBag
-from airflow.sdk import AssetAlias
+from airflow.sdk import AssetAlias, TriggerRule
 
 from tests._helpers import copy_bundle, load_dagbag, rewrite
 
@@ -501,10 +501,24 @@ def test_a_loop_repeats_the_loads_until_no_initial_snapshot_is_pending(tmp_path:
 
     group = dag.task_group_dict["load_loop"]
     assert group.max_iterations == 40
-    check = dag.get_task("load_loop.check_snapshot")
-    assert check.load_task_ids == ["load_loop.load_first", "load_loop.load"]
-    assert check.upstream_task_ids == {"load_loop.load"}
-    assert dag.get_task("load_loop.is_snapshot_complete").upstream_task_ids == {"load_loop.check_snapshot"}
+    gate = dag.get_task("load_loop.is_snapshot_complete")
+    assert gate.upstream_task_ids == {"load_loop.load"}
+    assert gate.trigger_rule == TriggerRule.NONE_FAILED
+    assert "load_loop.check_snapshot" not in dag.task_dict
+
+
+def test_a_loop_gate_can_run_on_another_executor_and_queue(tmp_path: Path) -> None:
+    bundle = copy_bundle(tmp_path)
+    rewrite(
+        bundle / "dags/demo/dlt__demo.airloom.yaml",
+        old="dataset: demo\n",
+        new="dataset: demo\nloop:\n  max_iterations: 40\n  executor: LocalExecutor\n  queue: default\n",
+    )
+
+    gate = load_dagbag(bundle).dags["dlt__demo"].get_task("load_loop.is_snapshot_complete")
+
+    assert gate.executor == "LocalExecutor"
+    assert gate.queue == "default"
 
 
 @pytest.mark.parametrize(

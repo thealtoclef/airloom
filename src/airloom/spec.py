@@ -214,6 +214,9 @@ class DltLoopSpec(StrictModel):
 
     # Airflow requires an upper bound; reaching it with a snapshot pending ends the DAG run, the next continues it
     max_iterations: int = Field(gt=0)
+    # the gate task that decides whether to continue runs on this executor and queue when set
+    executor: str | None = None
+    queue: str | None = None
 
 
 class DltSpec(DagSpecBase):

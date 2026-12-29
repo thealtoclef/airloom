@@ -19,9 +19,12 @@ timeout for all runs, hides each run from the UI and loses its log structure.
 **A `kind: dlt` spec may set `loop: {max_iterations: N}`. Its loads then run inside an Airflow task loop that repeats
 while any load of an iteration left an initial snapshot for the next run.**
 
-- The loop body is the usual first task and mapped task, then `check_snapshot`, which returns whether any of them
-  reported a pending snapshot. It runs when the mapped task is skipped because the source has one group.
+- The loop body is the usual first task and mapped task. The loop's gate reads the loads' snapshot reports directly,
+  so no separate snapshot-check task runs. Its trigger rule is `none_failed`, so it still runs when the mapped task
+  is skipped because the source has one group.
 - Inside a loop, each load reports through an XCom whether its pipeline's last run left an initial snapshot.
+- The gate inherits the DAG's `default_args`; `loop.executor` and `loop.queue` can run this small task on a lighter
+  executor and queue.
 - `refresh` applies to the first iteration only: repeating it would restart the snapshot every iteration.
 - Reaching `max_iterations` with a snapshot pending ends the DAG run successfully, with the reason on its last
   iteration: each iteration committed its progress and the next DAG run continues the snapshot. Failing it would

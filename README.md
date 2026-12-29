@@ -234,12 +234,16 @@ source_kwargs:
   max_snapshot_chunks_per_run: 20
 loop:
   max_iterations: 20
+  executor: CeleryExecutor  # optional: the loop gate's executor
+  queue: default            # optional: the loop gate's queue
 ```
 
 `max_iterations` is required. One DAG run loads at most `max_iterations × max_snapshot_chunks_per_run` chunks: with
 chunks of 100k rows, 20 × 20 × 100k = 40M rows. A DAG run that reaches `max_iterations` with a snapshot still pending
 succeeds, with the reason shown on its last iteration: every iteration committed its progress, and the next DAG run
-continues the snapshot.
+continues the snapshot. The loop's gate task reads the loads' snapshot reports directly; there is no separate
+snapshot-check task. By default the gate inherits the DAG's `default_args`; `loop.executor` and `loop.queue` let that
+small gate task run on a lighter executor.
 
 Each iteration emits its tables' asset events, so a DAG scheduled on them can start before the snapshot is
 complete, as it can when a snapshot is split across DAG runs without a loop.

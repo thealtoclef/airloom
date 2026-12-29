@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from airflow.sdk import DAG, Asset, Param, task_group
+from airflow.sdk import DAG, Asset, Param, TriggerRule, task_group
 from pydantic import BaseModel, ValidationError
 
 from airloom.errors import AirloomError, Key
@@ -23,8 +23,14 @@ from airloom.kinds.common import (
     resolve_relation_destination,
 )
 from airloom.manifest import find_model, load_relations
-from airloom.operators import DltDecomposeOperator, DltLoopCheckOperator, DltSourceOperator
-from airloom.operators.dlt import REFRESH_MODES, check_load_arguments, derive_outlets, is_snapshot_complete
+from airloom.operators import DltDecomposeOperator, DltSourceOperator
+from airloom.operators.dlt import (
+    LOOP_TASK_GROUP,
+    REFRESH_MODES,
+    check_load_arguments,
+    derive_outlets,
+    is_snapshot_complete,
+)
 from airloom.project import Project, import_attribute
 from airloom.spec import ConnectionSpec, DefaultsSet, DltResourceSpec, DltSpec, RelationsArgs
 
@@ -286,12 +292,18 @@ def build_dlt_dag(*, spec: DltSpec, project: Project, path: Path) -> DAG:
             add_load_tasks(load=load, pipeline_prefix=pipeline_prefix)
         else:
 
-            @task_group(group_id="load_loop")
+            @task_group(group_id=LOOP_TASK_GROUP)
             def load_loop() -> None:
-                first, rest = add_load_tasks(load=load, pipeline_prefix=pipeline_prefix)
-                rest >> DltLoopCheckOperator(task_id="check_snapshot", load_task_ids=[first.task_id, rest.task_id])
+                add_load_tasks(load=load, pipeline_prefix=pipeline_prefix)
 
             load_loop.loop(max_iterations=spec.loop.max_iterations, until=is_snapshot_complete)
+            gate: Any = dag.get_task(f"{LOOP_TASK_GROUP}.{is_snapshot_complete.__name__}")
+            # the mapped load is skipped when the source has one group; the gate must still decide
+            gate.trigger_rule = TriggerRule.NONE_FAILED
+            if spec.loop.executor is not None:
+                gate.executor = spec.loop.executor
+            if spec.loop.queue is not None:
+                gate.queue = spec.loop.queue
     return dag
 
 
